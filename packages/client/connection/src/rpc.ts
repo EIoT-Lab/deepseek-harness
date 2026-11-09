@@ -266,6 +266,27 @@ export interface HostConnectionHandle {
   authorizeIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): boolean
 
   /**
+   * Mint the standard owner browser cookie after an injected authentication
+   * provider has verified the request. Connection still enforces its Host and
+   * Origin fence; the caller owns identity verification and one-time replay protection.
+   * @param request - verified GET request carrying the browser authority.
+   * @param response - response receiving the cookie and clean redirect.
+   * @param location - clean redirect after issuance; defaults to the current directory.
+   * @returns true when the session was issued, false after a refusal response.
+   */
+  authorizeBrowserSession(request: ConnectionIndexRequest, response: ConnectionIndexResponse, location?: string): boolean
+
+  /**
+   * Expire the authority-bound browser cookie after an injected identity
+   * provider has completed its own sign-out.
+   * @param request - verified POST request carrying the browser authority.
+   * @param response - response receiving the expired cookie and redirect.
+   * @param location - redirect after expiry; defaults to `/login`.
+   * @returns true when the cookie was expired, false after a refusal response.
+   */
+  clearBrowserSession(request: ConnectionIndexRequest, response: ConnectionIndexResponse, location?: string): boolean
+
+  /**
    * Add the fresh process token to an ordinary Web application URL.
    * @param baseUrl - clean application URL whose authority and mount are preserved.
    * @returns tokenized URL for initial login; a mount proxy strips its prefix before {@link authorizeIndex}.

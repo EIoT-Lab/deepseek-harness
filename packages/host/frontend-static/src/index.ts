@@ -34,10 +34,13 @@ export const inject = ['webServer', 'connection']
 export interface Config {
   /** Absolute path of index.html inside the dist root. */
   distIndex: string
+  /** Same-origin location returned instead of Connection's unauthenticated index response. */
+  unauthorizedRedirect?: string
 }
 
 export const Config: z<Config> = z.object({
   distIndex: z.string().required(),
+  unauthorizedRedirect: z.string(),
 })
 
 const HTML_MIME = 'text/html; charset=utf-8'
@@ -147,7 +150,18 @@ export function apply(ctx: Context, config: Config): void {
       },
       end(text) { body = text },
     })
-    return admitted ? undefined : new Response(body, { status, headers })
+    if (admitted) return undefined
+    if (status === 401 && config.unauthorizedRedirect !== undefined) {
+      return new Response(null, {
+        status: 303,
+        headers: {
+          'cache-control': 'no-store',
+          location: config.unauthorizedRedirect,
+          'referrer-policy': 'no-referrer',
+        },
+      })
+    }
+    return new Response(body, { status, headers })
   }
   ctx.effect(() => ctx.webServer.registerFallback({
     resource: (request, peer) => serveStatic(

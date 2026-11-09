@@ -260,6 +260,49 @@ describe('BrowserAuth', () => {
     ))).toBe(true)
   })
 
+  it('mints the ordinary cookie for a trusted external sign-in provider', async () => {
+    const auth = await createAuth(new RecordCredentials())
+    const granted = response()
+
+    expect(auth.authorizeTrustedSession(request('/auth/thingsboard', 'gateway.example'), granted.value)).toBe(true)
+    expect(granted.state).toMatchObject({
+      status: 303,
+      headers: { 'cache-control': 'no-store', location: './', 'referrer-policy': 'no-referrer' },
+    })
+    const cookie = granted.state.headers?.['set-cookie']?.split(';', 1)[0]
+    if (cookie === undefined) throw new Error('trusted sign-in did not set a cookie')
+    expect(auth.isAuthenticated(request('/', 'gateway.example', { cookie }))).toBe(true)
+
+    for (const deniedRequest of [
+      request('/auth/thingsboard', 'gateway.example', { method: 'POST' }),
+      request('/auth/thingsboard', 'bad host'),
+    ]) {
+      const denied = response()
+      expect(auth.authorizeTrustedSession(deniedRequest, denied.value)).toBe(false)
+      expect(denied.state.status).toBe(401)
+      expect(denied.state.headers?.['set-cookie']).toBeUndefined()
+    }
+  })
+
+  it('expires the ordinary cookie after a trusted external sign-out', async () => {
+    const auth = await createAuth(new RecordCredentials())
+    const { cookie } = exchange(auth)
+    const cleared = response()
+
+    expect(auth.clearTrustedSession(request('/auth/thingsboard/logout', 'gateway.example', {
+      method: 'POST', cookie,
+    }), cleared.value)).toBe(true)
+    expect(cleared.state).toMatchObject({
+      status: 303,
+      headers: { location: '/login', 'cache-control': 'no-store' },
+    })
+    expect(cleared.state.headers?.['set-cookie']).toContain('Max-Age=0')
+
+    const denied = response()
+    expect(auth.clearTrustedSession(request('/auth/thingsboard/logout', 'gateway.example'), denied.value)).toBe(false)
+    expect(denied.state.status).toBe(401)
+  })
+
   it('accepts the cookie for index serving and gives every unauthenticated request one response', async () => {
     const auth = await createAuth(new RecordCredentials())
     const { cookie } = exchange(auth)

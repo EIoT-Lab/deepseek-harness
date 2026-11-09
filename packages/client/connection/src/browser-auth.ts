@@ -268,23 +268,7 @@ export class BrowserAuth {
       const authority = requestAudience(req.headers, secure)
       if (req.method === 'GET' && url.pathname === '/' && tokens.length === 1
         && authority !== undefined && tokenMatches(tokens.join(''), this.launchToken)) {
-        const issuedAt = Date.now()
-        const expiresAt = issuedAt + this.maxAgeMilliseconds
-        const value = encodeCookie({
-          version: COOKIE_PAYLOAD_VERSION,
-          authority,
-          issuedAt,
-          expiresAt,
-        }, this.secret)
-        res.writeHead(303, {
-          'cache-control': 'no-store',
-          'location': './',
-          'referrer-policy': 'no-referrer',
-          'set-cookie': sessionCookie(
-            cookieName(authority), value, expiresAt, Math.floor(this.maxAgeMilliseconds / 1000), secure,
-          ),
-        })
-        res.end()
+        this.writeBrowserSession(res, authority, secure)
         return false
       }
       if (req.method === 'GET' && url.pathname === '/' && this.isAuthenticated(req, secure)) {
@@ -302,6 +286,60 @@ export class BrowserAuth {
     if (this.isAuthenticated(req, secure)) return true
     this.writeUnauthorized(req, res)
     return false
+  }
+
+  /**
+   * Mint the ordinary browser session after an in-process authentication
+   * provider has verified the request. The caller owns that authentication;
+   * this method validates only the HTTP method and cookie audience.
+   * @param req - verified browser request carrying the target authority.
+   * @param res - response receiving the signed cookie and clean redirect.
+   * @param secure - whether the receiving listener serves TLS.
+   * @param location - clean redirect after issuing the Cookie; defaults to the current directory.
+   * @returns true when a browser session was issued.
+   */
+  authorizeTrustedSession(
+    req: ConnectionIndexRequest,
+    res: ConnectionIndexResponse,
+    secure = false,
+    location = './',
+  ): boolean {
+    const authority = requestAudience(req.headers, secure)
+    if (req.method !== 'GET' || authority === undefined) {
+      this.writeUnauthorized(req, res)
+      return false
+    }
+    this.writeBrowserSession(res, authority, secure, location)
+    return true
+  }
+
+  /**
+   * Expire the ordinary browser cookie after the identity provider signs out.
+   * @param req - verified POST request carrying the cookie audience.
+   * @param res - response receiving the expired cookie and redirect.
+   * @param secure - whether the receiving listener serves TLS.
+   * @param location - redirect after expiry.
+   * @returns true when the expiry response was written.
+   */
+  clearTrustedSession(
+    req: ConnectionIndexRequest,
+    res: ConnectionIndexResponse,
+    secure = false,
+    location = '/login',
+  ): boolean {
+    const authority = requestAudience(req.headers, secure)
+    if (req.method !== 'POST' || authority === undefined) {
+      this.writeUnauthorized(req, res)
+      return false
+    }
+    res.writeHead(303, {
+      'cache-control': 'no-store',
+      location,
+      'referrer-policy': 'no-referrer',
+      'set-cookie': sessionCookie(cookieName(authority), '', 0, 0, secure),
+    })
+    res.end()
+    return true
   }
 
   /**
@@ -380,6 +418,31 @@ export class BrowserAuth {
     if (payload.issuedAt > now || payload.expiresAt <= now || payload.expiresAt <= payload.issuedAt
       || payload.expiresAt - payload.issuedAt > this.maxAgeMilliseconds) return undefined
     return payload
+  }
+
+  private writeBrowserSession(
+    response: ConnectionIndexResponse,
+    authority: string,
+    secure: boolean,
+    location = './',
+  ): void {
+    const issuedAt = Date.now()
+    const expiresAt = issuedAt + this.maxAgeMilliseconds
+    const value = encodeCookie({
+      version: COOKIE_PAYLOAD_VERSION,
+      authority,
+      issuedAt,
+      expiresAt,
+    }, this.secret)
+    response.writeHead(303, {
+      'cache-control': 'no-store',
+      location,
+      'referrer-policy': 'no-referrer',
+      'set-cookie': sessionCookie(
+        cookieName(authority), value, expiresAt, Math.floor(this.maxAgeMilliseconds / 1000), secure,
+      ),
+    })
+    response.end()
   }
 
   private writeUnauthorized(req: ConnectionIndexRequest, res: ConnectionIndexResponse): void {

@@ -97,6 +97,30 @@ interface BashContribution {
 }
 
 describe('web-app runtime glue', () => {
+  it('announces the clean application URL when an external sign-in page owns authentication', async () => {
+    stageDist()
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    const { server } = fakeHttpServer()
+    ctx.provide('webServer', server)
+    provideConnection(ctx)
+    provideLoader(ctx)
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const openBrowser = vi.fn(async () => {})
+    internals.openBrowser = openBrowser
+
+    apply(ctx, new Config({
+      openBrowser: true,
+      printUrl: true,
+      surfaceContext: false,
+      signInPath: './login',
+    }))
+    await vi.waitFor(() => { expect(openBrowser).toHaveBeenCalled() })
+
+    expect(log).toHaveBeenCalledWith('dsh web: http://127.0.0.1:4567')
+    expect(openBrowser).toHaveBeenCalledWith('http://127.0.0.1:4567')
+  })
+
   it.each([
     '127.0.0.1',
     '::ffff:127.0.0.1',

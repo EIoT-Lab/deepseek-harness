@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/integration/thingsboard/README.md
+/:
+  en: ced977858411ae36
+  zh: f808b135925d32ed
+/deepseek-ai-dsh-thingsboard:
+  en: 487b021924dd525d
+  zh: 26c70a8b052c31d9
+/deepseek-ai-dsh-thingsboard/summary:
+  en: 6616aeba4eadcae4
+  zh: db576ad6c992520a
+/deepseek-ai-dsh-thingsboard/configuration:
+  en: 9cd4ed6b1f4e9228
+  zh: b526878426fa442e
+/deepseek-ai-dsh-thingsboard/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-thingsboard/model-experience/browser-authentication-and-dashboard-reads:
+  en: d42f3ce722657c29
+  zh: 2dd12b287b764813
+/deepseek-ai-dsh-thingsboard/model-experience/browser-authentication-and-dashboard-reads/what-the-model-sees:
+  en: f35500d9bdad54a5
+  zh: c52d2ca969c7e947
+/deepseek-ai-dsh-thingsboard/model-experience/browser-authentication-and-dashboard-reads/token-effect:
+  en: a9ef32354c6b1bde
+  zh: 0d7b79d5cfc460eb
+/deepseek-ai-dsh-thingsboard/model-experience/browser-authentication-and-dashboard-reads/kv-cache-effect:
+  en: 586755d1a70f45c2
+  zh: fe7132e56a1a8b35
+/deepseek-ai-dsh-thingsboard/known-limitations-and-deferred-work:
+  en: b111dc9f5c944911
+  zh: c39b7ba7bd0e4abb

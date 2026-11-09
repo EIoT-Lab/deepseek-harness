@@ -14,6 +14,44 @@
 
 # ── surface-specific values the base deliberately omits ─────────────────────
 
+# Zhihua authenticates people through ThingsBoard and supplies one shared
+# OpenAI-compatible vLLM route from the Host. Browser users never authenticate
+# with DeepSeek Platform or receive the model credential.
+- id: deepseek-account
+  disabled: true
+
+- id: llm-deepseek
+  disabled: true
+
+- id: llm-deepseek-account
+  disabled: true
+
+- id: agent-default-model
+  config:
+    provider: zhihua-vllm
+    model: !!js process.env.VLLM_SERVED_NAME || 'Qwen3-8B'
+
+- id: llm-pi-ai
+  config:
+    providers:
+      zhihua-vllm:
+        displayName: 和邦知化 AI
+        apiKeyEnv: VLLM_API_KEY
+        api: openai-completions
+        # Settings persists and validates the complete provider map. Keep every
+        # editable field literal so an unrelated provider edit never receives
+        # Cordis's unevaluated JavaScript expression objects.
+        baseURL: http://127.0.0.1:8000/v1
+        defaultContextWindow: 8192
+        defaultMaxTokens: 4096
+        models:
+          - id: Qwen3-8B
+            name: Qwen3-8B
+            contextWindow: 8192
+            maxTokens: 4096
+            input: [text]
+            reasoningEfforts: false
+
 - id: system-prompt
   config:
     personaPrefix: >-
@@ -139,9 +177,11 @@
     # reports an actionable error when its settings-domain provider is absent.
     - id: ui-settings-account
       name: '@deepseek-ai/dsh-client-ui-settings-account'
+      disabled: true
 
     - id: account-controller
       name: '@deepseek-ai/dsh-api-account-controller'
+      disabled: true
 
     - id: settings-controller
       name: '@deepseek-ai/dsh-api-settings-controller'
@@ -206,6 +246,7 @@
         printUrl: true
         publicUrl: !!js ctx.webStartup.publicUrl
         surfaceContext: true
+        signInPath: ./login
 
     # Model context for an agent that inspects or extends the harness serving
     # this GUI: value-free prompt sections plus the current checkout and GUI
@@ -244,6 +285,15 @@
         # The listener's bind IP is accepted separately from this list.
         trustedHosts: !!js ctx.webStartup.trustedHosts
 
+    # One-user ThingsBoard identity bridge and credential-isolating dashboard proxy.
+    - id: thingsboard
+      name: '@deepseek-ai/dsh-thingsboard'
+      config:
+        baseUrl: !!js process.env.THINGSBOARD_URL || 'http://10.88.0.2:18080'
+        ssoExchangeUrl: !!js process.env.SSO_EXCHANGE_URL || 'http://127.0.0.1:8787/api/sso/exchange'
+        ssoExchangeSecretEnv: SSO_EXCHANGE_SECRET
+        instanceId: !!js process.env.DSH_INSTANCE_ID
+
     # Raw Blob and ReadableStream uploads run independently of Connection's
     # RPC and generation service.
     - id: file-upload
@@ -269,6 +319,9 @@
 
     - id: ui-layout
       name: '@deepseek-ai/dsh-client-ui-layout'
+
+    - id: ui-thingsboard-home
+      name: '@deepseek-ai/dsh-client-ui-thingsboard-home'
 
     - id: ui-renderer
       name: '@deepseek-ai/dsh-client-ui-renderer'

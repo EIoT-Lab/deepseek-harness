@@ -30,7 +30,7 @@ afterEach(async () => {
 })
 
 /** Write a dist fixture and the authenticated Web rows, then boot them through the real Loader. */
-async function loadComposition(): Promise<Context> {
+async function loadComposition(unauthorizedRedirect?: string): Promise<Context> {
   root = await mkdtemp(join(tmpdir(), 'dsh-frontend-static-'))
   const dist = join(root, 'dist')
   await mkdir(dist)
@@ -57,6 +57,7 @@ async function loadComposition(): Promise<Context> {
     "  name: '@deepseek-ai/dsh-host-frontend-static'",
     '  config:',
     `    distIndex: '${distIndex}'`,
+    ...unauthorizedRedirect === undefined ? [] : [`    unauthorizedRedirect: '${unauthorizedRedirect}'`],
     '',
   ].join('\n'))
 
@@ -101,6 +102,15 @@ async function request(
 }
 
 describe('real Loader composition', () => {
+  it('redirects an unauthenticated index when the composition owns a sign-in page', { timeout: 60_000 }, async () => {
+    const loaded = await loadComposition('./login')
+    const response = await fetch(`http://127.0.0.1:${String(loaded.webServer.port)}/`, { redirect: 'manual' })
+    expect(response.status).toBe(303)
+    expect(response.headers.get('location')).toBe('./login')
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(await response.text()).toBe('')
+  })
+
   it('serves explicit index entries and files while preserving HTTP error semantics', { timeout: 60_000 }, async () => {
     const loaded = await loadComposition()
     const unloaded = [...loaded.loader.entries()]

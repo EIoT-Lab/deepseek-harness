@@ -194,6 +194,36 @@ export class HostConnectionService extends Service implements HostConnectionHand
     return this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:')
   }
 
+  /** Mint the normal browser cookie after a trusted in-process provider verifies the user. */
+  authorizeBrowserSession(request: ConnectionIndexRequest, response: ConnectionIndexResponse, location = './'): boolean {
+    if (!this.isTrusted(request) || this.disposed) {
+      response.writeHead(this.disposed ? 401 : 403, { 'cache-control': 'no-store' })
+      response.end(this.disposed ? 'unauthorized' : 'forbidden')
+      return false
+    }
+    return this.browserAuth.authorizeTrustedSession(
+      request,
+      response,
+      this.owner.get('webServer')?.protocol === 'https:',
+      location,
+    )
+  }
+
+  /** Expire the normal browser cookie after a trusted provider signs out. */
+  clearBrowserSession(request: ConnectionIndexRequest, response: ConnectionIndexResponse, location = '/login'): boolean {
+    if (!this.isTrusted(request) || this.disposed) {
+      response.writeHead(this.disposed ? 401 : 403, { 'cache-control': 'no-store' })
+      response.end(this.disposed ? 'unauthorized' : 'forbidden')
+      return false
+    }
+    return this.browserAuth.clearTrustedSession(
+      request,
+      response,
+      this.owner.get('webServer')?.protocol === 'https:',
+      location,
+    )
+  }
+
   /** Add this process's launch token to the clean application URL. */
   authenticatedUrl(baseUrl: string): string {
     return this.browserAuth.authenticatedUrl(baseUrl)
@@ -217,7 +247,6 @@ export class HostConnectionService extends Service implements HostConnectionHand
         const route = this.fetchRoutes.get(pathname)
         if (route?.methods.has(request.method) === true) {
           // Exact routes bypass Gateway access checks, so only the owner reaches them.
-          // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages merge non-owner kinds into PrincipalMap.
           if (peer.principal.kind !== 'owner') return Promise.resolve(new Response('forbidden', { status: 403 }))
           return route.fetch(request)
         }

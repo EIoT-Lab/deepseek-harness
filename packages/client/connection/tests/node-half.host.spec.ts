@@ -744,6 +744,33 @@ describe('operator-scoped connect', () => {
     } finally { await host.dispose() }
   })
 
+  it('applies the request trust fence before an external provider mints a browser session', async () => {
+    const host = await mounted()
+    try {
+      const granted = fakeResponse()
+      expect(host.connection.authorizeBrowserSession(
+        fakeRequest({ host: 'localhost' }, '/auth/thingsboard'),
+        granted.response,
+        '/',
+      )).toBe(true)
+      expect(granted.state.headers?.location).toBe('/')
+      const cookie = granted.state.headers?.['set-cookie']?.split(';', 1)[0]
+      if (cookie === undefined) throw new Error('external sign-in did not set a cookie')
+      expect(admitted(host.connection, cookie)).toBe(host.connection.browserPeer)
+
+      const denied = fakeResponse()
+      expect(host.connection.authorizeBrowserSession(
+        fakeRequest({ host: 'untrusted.example' }, '/auth/thingsboard'),
+        denied.response,
+      )).toBe(false)
+      expect(denied.state).toEqual({
+        status: 403,
+        headers: { 'cache-control': 'no-store' },
+        body: 'forbidden',
+      })
+    } finally { await host.dispose() }
+  })
+
   it('refuses invalid declarations, authentication, and untrusted connect requests without a cookie', async () => {
     const host = await mounted()
     try {
