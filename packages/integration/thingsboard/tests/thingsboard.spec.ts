@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
+import { Peer, type PeerScope, type Principal } from '@deepseek-ai/dsh-client-connection'
 import type { CredentialRecord } from '@deepseek-ai/dsh-credentials'
 import type { WebResourceRoute, WebRoute, WebServer } from '@deepseek-ai/dsh-host-webserver'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -12,7 +13,7 @@ import { apply, Config } from '../src/index.ts'
 type RegisteredRoute = WebRoute | WebResourceRoute
 interface RegisteredFetchRoute {
   readonly path: string
-  readonly fetch: (request: Request) => Promise<Response>
+  readonly fetch: (request: Request, peer?: PeerScope) => Promise<Response>
 }
 
 afterEach(() => {
@@ -68,15 +69,17 @@ function logoutRequest(): IncomingMessage {
 }
 
 /** Mount the function plugin with in-memory route and credential providers. */
-function mounted(): {
+function mounted(pilot?: Pick<Config, 'r01DeviceId' | 'r01TemperatureKey' | 'sharedBrowser'>): {
   ctx: Context
   routes: RegisteredRoute[]
   fetchRoutes: RegisteredFetchRoute[]
   readRecord: () => CredentialRecord | undefined
+  peers: PeerScope[]
 } {
   const ctx = new Context()
   const routes: RegisteredRoute[] = []
   const fetchRoutes: RegisteredFetchRoute[] = []
+  const peers: PeerScope[] = []
   let record: CredentialRecord | undefined
   ctx.provide('webServer', {
     protocol: 'http:',
@@ -96,7 +99,12 @@ function mounted(): {
     resolve: () => Promise.resolve(undefined),
   } as never)
   ctx.provide('connection', {
-    authorizeBrowserSession(_request: IncomingMessage, output: ServerResponse, location: string) {
+    authorizeBrowserSession(_request: IncomingMessage, output: ServerResponse, location: string, principal?: Principal, initialize?: (peer: PeerScope) => void) {
+      if (principal !== undefined) {
+        const peer = new Peer(ctx, { principal })
+        initialize?.(peer)
+        peers.push(peer)
+      }
       output.writeHead(303, { location, 'set-cookie': 'dsh-auth=test; HttpOnly; SameSite=Strict' })
       output.end()
       return true
@@ -118,8 +126,9 @@ function mounted(): {
     instanceId: 'user-1',
     requestTimeoutMs: 10_000,
     loginCompletionTtlSeconds: 60,
+    ...pilot,
   }))
-  return { ctx, routes, fetchRoutes, readRecord: () => record }
+  return { ctx, routes, fetchRoutes, readRecord: () => record, peers }
 }
 
 function exactRoute(routes: RegisteredRoute[], path: string): RegisteredRoute {
@@ -135,6 +144,93 @@ function exactFetchRoute(routes: RegisteredFetchRoute[], path: string): Register
 }
 
 describe('ThingsBoard sign-in', () => {
+  it('keeps each authenticated user grant in its own browser Peer', async () => {
+    const host = mounted({
+      sharedBrowser: true, r01DeviceId: '12b0ab98-8eff-4792-9f18-dabd25f9588a', r01TemperatureKey: 'temperature',
+    })
+    const remote = vi.fn()
+    for (const id of ['alice', 'bob']) {
+      remote.mockResolvedValueOnce(Response.json({ token: id, refreshToken: `${id}-refresh` }))
+      remote.mockResolvedValueOnce(Response.json({ id, authority: 'CUSTOMER_USER' }))
+    }
+    vi.stubGlobal('fetch', remote)
+    try {
+      const login = exactRoute(host.routes, '/auth/thingsboard/login')
+      const complete = exactRoute(host.routes, '/auth/thingsboard/complete')
+      if (!('handler' in login) || !('handler' in complete)) throw new Error('Missing login handlers')
+      for (const username of ['alice', 'bob']) {
+        const issued = response()
+        await login.handler(loginRequest({ username, password: 'test' }), issued.value)
+        const { completionUrl } = JSON.parse(issued.state.body)
+        await complete.handler(getRequest(completionUrl), response().value)
+      }
+      expect(host.readRecord()).toBeUndefined()
+      const route = exactFetchRoute(host.fetchRoutes, '/api/thingsboard/session')
+      const req = new Request('http://dsh.local/api/thingsboard/session')
+      const [alice, bob] = host.peers
+      if (alice === undefined || bob === undefined) throw new Error('Missing restricted browser Peers')
+      expect(await (await route.fetch(req, alice)).json()).toMatchObject({ user: { id: 'alice' } })
+      expect(await (await route.fetch(req, bob)).json()).toMatchObject({ user: { id: 'bob' } })
+      const temperature = exactFetchRoute(host.fetchRoutes, '/api/thingsboard/eiot/r01/temperature')
+      remote.mockResolvedValueOnce(new Response(null, { status: 401 }))
+        .mockResolvedValueOnce(Response.json({ token: 'alice-new', refreshToken: 'alice-new-refresh' }))
+        .mockResolvedValueOnce(Response.json({ temperature: [] }))
+        .mockResolvedValueOnce(Response.json({ temperature: [] }))
+      expect((await temperature.fetch(req, alice)).status).toBe(200)
+      expect((await temperature.fetch(req, bob)).status).toBe(200)
+      const [, refresh] = remote.mock.calls[5] ?? []
+      expect(JSON.parse(refresh.body)).toEqual({ refreshToken: 'alice-refresh' })
+      for (const [index, token] of [[6, 'alice-new'], [7, 'bob']] as const) {
+        const [, options] = remote.mock.calls[index] ?? []
+        expect(new Headers(options.headers).get('x-authorization')).toBe(`Bearer ${token}`)
+      }
+      await alice.dispose()
+      expect((await route.fetch(req, alice)).status).toBe(401)
+      expect((await route.fetch(req, bob)).status).toBe(200)
+    } finally {
+      await host.ctx.fiber.dispose()
+    }
+  })
+  it('queries hourly temperatures only for the configured R-01 device', async () => {
+    const deviceId = '12b0ab98-8eff-4792-9f18-dabd25f9588a'
+    const host = mounted({ r01DeviceId: deviceId, r01TemperatureKey: 'temperature' })
+    const path = '/api/thingsboard/eiot/r01/temperature'
+    const route = exactFetchRoute(host.fetchRoutes, path)
+    const request = new Request(`http://dsh.local${path}?key=pressure&deviceId=other`)
+    const now = Date.now()
+    const remote = vi.fn()
+      .mockResolvedValueOnce(Response.json({ token: 'access', refreshToken: 'refresh' }))
+      .mockResolvedValueOnce(Response.json({ id: { entityType: 'USER', id: 'user-1' }, authority: 'TENANT_ADMIN' }))
+      .mockResolvedValueOnce(Response.json({ temperature: [
+        { ts: now - 1000, value: '86.1' },
+        { ts: now - 2000, value: ' ' },
+        { ts: 0, value: '99' },
+      ] }))
+    vi.stubGlobal('fetch', remote)
+    try {
+      expect((await route.fetch(request)).status).toBe(401)
+      expect(remote).not.toHaveBeenCalled()
+      const login = exactRoute(host.routes, '/auth/thingsboard/login')
+      const complete = exactRoute(host.routes, '/auth/thingsboard/complete')
+      if (!('handler' in login) || !('handler' in complete)) throw new Error('sign-in route used a resource')
+      const issued = response()
+      await login.handler(loginRequest({ username: 'operator', password: 'secret' }), issued.value)
+      const { completionUrl } = JSON.parse(issued.state.body)
+      await complete.handler(getRequest(completionUrl), response().value)
+      const result = await route.fetch(request)
+      expect(result.status).toBe(200)
+      expect(await result.json()).toMatchObject({ points: [{ ts: now - 1000, value: 86.1 }] })
+      const [upstream, options] = remote.mock.calls[2] ?? []
+      const url = new URL(upstream)
+      expect(url.pathname).toBe(`/api/plugins/telemetry/DEVICE/${deviceId}/values/timeseries`)
+      expect(url.searchParams.get('keys')).toBe('temperature')
+      expect(url.searchParams.get('agg')).toBe('AVG')
+      expect(url.searchParams.get('interval')).toBe('3600000')
+      expect(new Headers(options.headers).get('x-authorization')).toBe('Bearer access')
+    } finally {
+      await host.ctx.fiber.dispose()
+    }
+  })
   it('sends direct callback visits to login and canonicalizes a trailing-slash ticket', async () => {
     const host = mounted()
     const callback = exactRoute(host.routes, '/auth/thingsboard')

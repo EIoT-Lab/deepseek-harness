@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 /**
  * Settings shell registration inside the assembled web client: the shell
- * occupies the `sidebar.settings` hole ui-sidebar declares, its ledger
- * projections read the product's real sections, its connection control is the
- * roster's Connection, and it survives a Loader rebuild of the declarer.
+ * uses the navigation's settings placement, reads the assembled section
+ * ledger, and retains its factory across a Loader rebuild of the sidebar.
  */
-import { describe, expect, onTestFinished, vi } from 'vitest'
-import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import { createClientTest, type TestClient, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
+import { beforeEach, describe, expect, onTestFinished, vi } from 'vitest'
+import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
+import { ClientRoster, createClientTest, type TestClient, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
 import { inject } from '../src/client/index.ts'
 import type { SettingsRootInjected } from '../src/client/shell-contract.ts'
 import { SettingsRoot } from '../src/client/SettingsRoot.tsx'
@@ -17,12 +16,31 @@ const SELF = '@deepseek-ai/dsh-client-ui-settings-general'
 const SIDEBAR = '@deepseek-ai/dsh-client-ui-sidebar'
 const it = createClientTest({ roster: webApp })
 const withoutSettingsAccess = createClientTest({ roster: webApp }, { access: action => action !== 'settings/describe' })
+const withAccount = createClientTest({
+  roster: ClientRoster.of([...webApp.rows, {
+    name: '@deepseek-ai/dsh-client-ui-settings-account',
+    inject: ['@deepseek-ai/dsh-api-remotes', '@deepseek-ai/dsh-client-locale', '@deepseek-ai/dsh-client-ui-chat',
+      '@deepseek-ai/dsh-client-ui-layout', '@deepseek-ai/dsh-client-ui-settings', '@deepseek-ai/dsh-client-ui-theme'],
+    immediately: false,
+  }]),
+})
 /** The whole roster's first boot pays the cold module transform of every plugin package. */
 const COLD_BOOT_TIMEOUT_MS = 60_000
 
-function injectedOf(c: TestClient): SettingsRootInjected {
-  const entry = c.ctx.slots.entries('sidebar.settings')[0]!
-  return (entry.inject as () => SettingsRootInjected)()
+const spyOnFactoryRegistration = () => vi.spyOn(SlotRegistry.prototype, 'registerFactory')
+let registeredFactory: ReturnType<typeof spyOnFactoryRegistration>
+beforeEach(() => {
+  registeredFactory = spyOnFactoryRegistration()
+  onTestFinished(() => { registeredFactory.mockRestore() })
+})
+
+function injectedOf(_client: TestClient): SettingsRootInjected {
+  const call = registeredFactory.mock.calls.find(([options]) => String(options.name) === 'settings.root')
+  const options: object | undefined = call?.[0]
+  if (options === undefined || !('inject' in options) || typeof options.inject !== 'function') {
+    throw new Error('Missing settings factory injection')
+  }
+  return (options.inject as () => SettingsRootInjected)()
 }
 
 /** The shell's child declarations (chrome, actions, sections, and onboarding overlays). */
@@ -84,7 +102,9 @@ describe('ui-settings-general shell', () => {
 
   it('occupies sidebar.settings, declared by ui-sidebar, and declares every child slot', async ({ start }) => {
     const c = await start()
-    expect(c.ctx.slots.entries('sidebar.settings').map(entry => entry.component)).toEqual([SettingsRoot])
+    expect(c.ctx.slots.entries('sidebar.settings')).toHaveLength(1)
+    expect(registeredFactory.mock.calls.some(([options, component]) =>
+      String(options.name) === 'settings.root' && Object.is(component, SettingsRoot))).toBe(true)
     for (const name of CHILD_NAMES) expect(c.ctx.slots.spec(name)).toEqual(CHILD_SPECS[name])
   }, COLD_BOOT_TIMEOUT_MS)
 
@@ -116,18 +136,19 @@ describe('ui-settings-general shell', () => {
     off()
   })
 
-  it('shows Account first only while signed in and removes it on sign-out', async ({ start }) => {
+  withAccount('shows Account first only while signed in and removes it on sign-out', async ({ start }) => {
     const c = await start()
     const { sections } = injectedOf(c).hooks
+    const links = { usageUrl: 'https://platform.deepseek.com/usage', topUpUrl: 'https://platform.deepseek.com/top_up' }
     await c.mock.streams.opened('account/watch', 1)
     expect(sections.getSnapshot().map(row => row.id)).toEqual(PRODUCT_SECTIONS)
-    c.mock.streams.push('account/watch', { status: 'credential-stored', attempt: null })
+    c.mock.streams.push('account/watch', { status: 'credential-stored', attempt: null, links })
     await vi.waitFor(() => {
       expect(sections.getSnapshot().map(row => row.id)).toEqual(['account', ...PRODUCT_SECTIONS])
     })
-    c.mock.streams.push('account/watch', { status: 'credential-stored', attempt: null })
+    c.mock.streams.push('account/watch', { status: 'credential-stored', attempt: null, links })
     await vi.waitFor(() => { expect(sections.getSnapshot().filter(row => row.id === 'account')).toHaveLength(1) })
-    c.mock.streams.push('account/watch', { status: 'signed-out', attempt: null })
+    c.mock.streams.push('account/watch', { status: 'signed-out', attempt: null, links })
     await vi.waitFor(() => { expect(sections.getSnapshot().map(row => row.id)).toEqual(PRODUCT_SECTIONS) })
   })
 
@@ -169,7 +190,8 @@ describe('ui-settings-general shell', () => {
     expect(before).toBeDefined()
     await c.reload(SIDEBAR)
     await c.flush()
-    expect(c.ctx.slots.entries('sidebar.settings').map(entry => entry.component)).toEqual([SettingsRoot])
+    expect(c.ctx.slots.entries('sidebar.settings')).toHaveLength(1)
+    expect(c.ctx.slots.snapshot('factory:settings.root')).toHaveLength(1)
     expect(c.ctx.slots.entries('sidebar.settings')[0]).not.toBe(before)
     for (const name of CHILD_NAMES) expect(c.ctx.slots.spec(name)).toEqual(CHILD_SPECS[name])
   })

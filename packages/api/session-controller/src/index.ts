@@ -309,13 +309,14 @@ export class SessionController extends TypertRemoteService {
   }
 
   /**
-   * Select one Session-local model after explicitly resuming the Session; save the default in the background.
+   * Select one Session-local model; only an owner invocation updates the Host default.
    * @param request - Session identity and requested model selection.
    * @returns the normalized selection installed for the Session, without waiting for default persistence.
    */
   @Remote('selectModel')
   selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
-    return this.commands.selectModel(request)
+    const principal = principalOf(this.ctx.invocation)
+    return this.commands.selectModel(request, principal === undefined || principal.kind === 'owner')
   }
 
   /**

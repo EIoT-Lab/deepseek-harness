@@ -293,6 +293,12 @@
         ssoExchangeUrl: !!js process.env.SSO_EXCHANGE_URL || 'http://127.0.0.1:8787/api/sso/exchange'
         ssoExchangeSecretEnv: SSO_EXCHANGE_SECRET
         instanceId: !!js process.env.DSH_INSTANCE_ID
+        sharedBrowser: !!js process.env.DSH_THINGSBOARD_SHARED_BROWSER === '1'
+        sharedWorkspaceRoot: !!js dshHomePath('thingsboard-workspaces')
+        r01DeviceId: !!js process.env.EIOT_R01_DEVICE_ID
+        r01TemperatureKey: !!js process.env.EIOT_R01_TEMPERATURE_KEY
+        eiotShell: !!js process.env.EIOT_WEB_SHELL === '1'
+        chemVisModelsDir: !!js "process.env.EIOT_CHEM_VIS_MODELS_DIR || (process.env.EIOT_WEB_SHELL === '1' ? 'tmp/chem_vis/web/public/models' : undefined)"
 
     # Raw Blob and ReadableStream uploads run independently of Connection's
     # RPC and generation service.
@@ -651,4 +657,11 @@
     - id: agent-preset-registry
       name: '@deepseek-ai/dsh-agent-preset-registry'
       config:
-        default: standard
+        default: !!js "process.env.DSH_THINGSBOARD_SHARED_BROWSER === '1' ? 'thingsboard-chat' : 'standard'"
+    - id: preset-thingsboard-chat
+      name: '@deepseek-ai/dsh-agent-preset'
+      disabled: !!js process.env.DSH_THINGSBOARD_SHARED_BROWSER !== '1'
+      config:
+        id: thingsboard-chat
+        order: 5
+        plugins: []

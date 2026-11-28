@@ -1,21 +1,15 @@
 /**
- * Settings shell contract — the types of the `sidebar.settings` occupant this
- * package renders. They live here rather than in ui-settings because they
- * reference the sidebar's own slot type: ui-settings is the settings domain's
- * base layer and must not depend on any `ui-*` presentation package, or the
- * reference graph closes a cycle through ui-sidebar → ui-layout → ui-theme.
- * The settings SLOT types (what registrants contribute) stay in ui-settings.
+ * Settings shell factory inputs and its view state.
  */
 import type { ConnectionState } from '@deepseek-ai/dsh-client-connection/client'
 import type {
-  HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime,
+  FactoryComponentPropsOf, HostObservable,
 } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: pulls ui-sidebar's SlotMap merge (the 'sidebar.settings' entry)
 // into every program that sees this contract.
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 // Type-only: pulls the settings slot declarations the shell renders into.
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
-import type { PropsStore } from '@deepseek-ai/dsh-client-store'
 import type { createSettingsShellStore } from './shell-store.ts'
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { DesktopUpdateView } from '../types.ts'
@@ -63,18 +57,27 @@ export type SettingsRootInjected = {
  * (hooks compartment bound to useSections). The declared store shares modal
  * visibility and section selection with application commands.
  */
-export type SettingsRootComponentProps =
-  PropsRuntime<'sidebar.settings'>
-  & PropsRenderSlots<
-    | 'settings.launcher'
-    | 'settings.trigger'
-    | 'settings.header'
-    | 'settings.action'
-    | 'settings.close'
-    | 'settings.section'
-    | 'settings.section.icon'
-    | 'settings.onboarding'
-  >
-  & InjectFace<SettingsRootInjected>
-  & PropsLocale<'settings'>
-  & PropsStore<ReturnType<typeof createSettingsShellStore>>
+export type SettingsRootComponentProps = Omit<FactoryComponentPropsOf<'settings.root'>, 'useFactorySlot' | 'renderFactorySlot'>
+
+declare module '@deepseek-ai/dsh-client-ui-slots' {
+  interface SlotFactoryMap {
+    /** Shared settings shell presented in the active navigation. */
+    'settings.root': {
+      scope: 'root'
+      props: { wide: boolean }
+      locale: 'settings'
+      inject: SettingsRootInjected
+      store: ReturnType<typeof createSettingsShellStore>
+      children: {
+        'settings.launcher': { kind: 'single'; scope: 'root' }
+        'settings.trigger': { kind: 'single'; scope: 'root' }
+        'settings.header': { kind: 'single'; scope: 'root' }
+        'settings.action': { kind: 'list'; scope: 'root' }
+        'settings.close': { kind: 'single'; scope: 'root' }
+        'settings.section': { kind: 'list'; scope: 'root' }
+        'settings.section.icon': { kind: 'list'; scope: 'root'; inline: true }
+        'settings.onboarding': { kind: 'list'; scope: 'root' }
+      }
+    }
+  }
+}

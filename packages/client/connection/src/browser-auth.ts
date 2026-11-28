@@ -33,12 +33,12 @@ interface BrowserCookiePayload {
   readonly expiresAt: number
 }
 
-interface ApiCookiePayload extends Omit<BrowserCookiePayload, 'version'> {
-  readonly version: 2
+interface PeerCookiePayload extends Omit<BrowserCookiePayload, 'version'> {
+  readonly version: 2 | 3
   readonly id: PeerId
 }
 
-type CookiePayload = BrowserCookiePayload | ApiCookiePayload
+type CookiePayload = BrowserCookiePayload | PeerCookiePayload
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -151,7 +151,7 @@ function encodeCookie(payload: CookiePayload, secret: Buffer): string {
 function decodeCookie(value: string, secret: Buffer): CookiePayload | undefined {
   const parts = value.split('.')
   const [version, body, encodedSignature] = parts
-  if (parts.length !== 3 || (version !== 'v1' && version !== 'v2') || body === undefined || encodedSignature === undefined) {
+  if (parts.length !== 3 || (version !== 'v1' && version !== 'v2' && version !== 'v3') || body === undefined || encodedSignature === undefined) {
     return undefined
   }
   const actualSignature = decodeBase64Url(encodedSignature)
@@ -168,7 +168,7 @@ function decodeCookie(value: string, secret: Buffer): CookiePayload | undefined 
     return undefined
   }
   if (!isRecord(decoded)
-    || (decoded.version !== COOKIE_PAYLOAD_VERSION && decoded.version !== 2)
+    || (decoded.version !== COOKIE_PAYLOAD_VERSION && decoded.version !== 2 && decoded.version !== 3)
     || version !== `v${decoded.version}`
     || typeof decoded.authority !== 'string'
     || typeof decoded.issuedAt !== 'number' || !Number.isSafeInteger(decoded.issuedAt)
@@ -176,7 +176,7 @@ function decodeCookie(value: string, secret: Buffer): CookiePayload | undefined 
   const payload = { authority: decoded.authority, issuedAt: decoded.issuedAt, expiresAt: decoded.expiresAt }
   if (decoded.version === COOKIE_PAYLOAD_VERSION) return { version: COOKIE_PAYLOAD_VERSION, ...payload }
   if (typeof decoded.id !== 'string' || decoded.id.length === 0) return undefined
-  return { version: 2, ...payload, id: decoded.id as PeerId }
+  return { version: decoded.version, ...payload, id: decoded.id as PeerId }
 }
 
 async function initializeSecret(credentials: CredentialProvider): Promise<Buffer> {
@@ -259,11 +259,15 @@ export class BrowserAuth {
    * protocol decides, never a `publicUrl` announcement or a forwarded header:
    * those describe a hop this process does not terminate.
    * @returns true only when the caller may serve index.html.
+   * @param hasPeer - whether a signed restricted browser peer still exists.
    */
-  authorizeIndex(req: ConnectionIndexRequest, res: ConnectionIndexResponse, secure = false): boolean {
+  authorizeIndex(req: ConnectionIndexRequest, res: ConnectionIndexResponse, secure = false, hasPeer: (id: PeerId) => boolean = () => false): boolean {
     /* v8 ignore next -- node:http always supplies url on server requests. */
     const url = new URL(req.url ?? '/', 'http://dsh.invalid')
     const tokens = url.searchParams.getAll(TOKEN_QUERY)
+    const payload = this.authenticate(req, secure)
+    const authenticated = payload?.version === COOKIE_PAYLOAD_VERSION
+      || (payload?.version === 3 && hasPeer(payload.id))
     if (tokens.length > 0) {
       const authority = requestAudience(req.headers, secure)
       if (req.method === 'GET' && url.pathname === '/' && tokens.length === 1
@@ -271,7 +275,7 @@ export class BrowserAuth {
         this.writeBrowserSession(res, authority, secure)
         return false
       }
-      if (req.method === 'GET' && url.pathname === '/' && this.isAuthenticated(req, secure)) {
+      if (req.method === 'GET' && url.pathname === '/' && authenticated) {
         res.writeHead(303, {
           'cache-control': 'no-store',
           'location': './',
@@ -283,7 +287,7 @@ export class BrowserAuth {
       this.writeUnauthorized(req, res)
       return false
     }
-    if (this.isAuthenticated(req, secure)) return true
+    if (authenticated) return true
     this.writeUnauthorized(req, res)
     return false
   }
@@ -296,6 +300,7 @@ export class BrowserAuth {
    * @param res - response receiving the signed cookie and clean redirect.
    * @param secure - whether the receiving listener serves TLS.
    * @param location - clean redirect after issuing the Cookie; defaults to the current directory.
+   * @param publish - creates the restricted Peer before the signed credential is returned.
    * @returns true when a browser session was issued.
    */
   authorizeTrustedSession(
@@ -303,13 +308,14 @@ export class BrowserAuth {
     res: ConnectionIndexResponse,
     secure = false,
     location = './',
+    publish?: (expiresAt: number) => PeerId,
   ): boolean {
     const authority = requestAudience(req.headers, secure)
     if (req.method !== 'GET' || authority === undefined) {
       this.writeUnauthorized(req, res)
       return false
     }
-    this.writeBrowserSession(res, authority, secure, location)
+    this.writeBrowserSession(res, authority, secure, location, publish)
     return true
   }
 
@@ -406,6 +412,17 @@ export class BrowserAuth {
     return payload?.version === 2 ? payload.id : undefined
   }
 
+  /**
+   * Verify a restricted browser credential.
+   * @param request - request carrying the browser cookie.
+   * @param secure - whether the listener uses TLS.
+   * @returns the bound Peer id and expiry for a valid credential.
+   */
+  authenticateBrowserPeer(request: ConnectionTrustRequest, secure = false): PeerId | undefined {
+    const payload = this.authenticate(request, secure)
+    return payload?.version === 3 ? payload.id : undefined
+  }
+
   private authenticate(request: ConnectionTrustRequest, secure: boolean): CookiePayload | undefined {
     const authority = requestAudience(request.headers, secure)
     const rawCookie = header(request.headers, 'cookie')
@@ -425,11 +442,13 @@ export class BrowserAuth {
     authority: string,
     secure: boolean,
     location = './',
+    publish?: (expiresAt: number) => PeerId,
   ): void {
     const issuedAt = Date.now()
     const expiresAt = issuedAt + this.maxAgeMilliseconds
+    const peerId = publish?.(expiresAt)
     const value = encodeCookie({
-      version: COOKIE_PAYLOAD_VERSION,
+      ...(peerId === undefined ? { version: COOKIE_PAYLOAD_VERSION } : { version: 3, id: peerId }),
       authority,
       issuedAt,
       expiresAt,

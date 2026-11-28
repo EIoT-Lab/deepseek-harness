@@ -1,12 +1,21 @@
 /** Browser launch-token and persistent-cookie behavior. */
 
 import { createHmac } from 'node:crypto'
+import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import type { PeerId } from '@deepseek-ai/dsh-typert-protocol'
 import { BrowserAuth } from '../src/browser-auth.ts'
+import { HostConnectionService } from '../src/rpc-host.ts'
 import type { ConnectionIndexRequest, ConnectionIndexResponse } from '../src/rpc.ts'
 import { RecordCredentials } from './browser-credentials.ts'
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface PrincipalMap {
+    /** Browser identity used by the admission test. */
+    'test-browser-user': { readonly kind: 'test-browser-user'; readonly userId: string }
+  }
+}
 
 function signedCookie(store: RecordCredentials, name: string, payload: unknown): string {
   const body = typeof payload === 'string'
@@ -90,6 +99,43 @@ function exchange(
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+it('routes two browser cookies to separate restricted Peers and only revokes the signed-out Peer', async () => {
+  const ctx = new Context()
+  try {
+    const auth = await createAuth(new RecordCredentials())
+    await ctx.plugin((owner) => { new HostConnectionService(owner, [], auth) })
+    const login = (userId: string): string => {
+      const result = response()
+      expect(ctx.connection.authorizeBrowserSession(request('/complete'), result.value, '/', {
+        kind: 'test-browser-user', userId,
+      })).toBe(true)
+      const cookie = result.state.headers?.['set-cookie']?.split(';', 1)[0]
+      if (cookie === undefined) throw new Error('Missing browser cookie')
+      return cookie
+    }
+    const alice = login('alice')
+    const bob = login('bob')
+    const aliceRequest = request('/', undefined, { cookie: alice })
+    const bobRequest = request('/', undefined, { cookie: bob })
+    const first = ctx.connection.admit(aliceRequest)
+    const second = ctx.connection.admitConnection(bobRequest)
+    if ('rejection' in first || 'rejection' in second) throw new Error('Browser admission refused')
+    expect(first.peer.principal).toEqual({ kind: 'test-browser-user', userId: 'alice' })
+    expect(second.peer.principal).toEqual({ kind: 'test-browser-user', userId: 'bob' })
+    expect(auth.authenticateApi(aliceRequest)).toBeUndefined()
+    expect(ctx.connection.authorizeIndex(aliceRequest, response().value)).toBe(true)
+    expect(ctx.connection.clearBrowserSession(request('/logout', undefined, { cookie: alice, method: 'POST' }), response().value)).toBe(true)
+    expect(ctx.connection.admit(aliceRequest)).toEqual({ rejection: 401 })
+    await vi.waitFor(() => { expect(first.peer.signal.aborted).toBe(true) })
+    expect(ctx.connection.authorizeIndex(aliceRequest, response().value)).toBe(false)
+    expect(ctx.connection.admit(bobRequest)).toEqual({ peer: second.peer })
+    await second.release()
+    expect(ctx.connection.admit(bobRequest)).toEqual({ peer: second.peer })
+  } finally {
+    await ctx.fiber.dispose()
+  }
 })
 
 describe('API credentials', () => {

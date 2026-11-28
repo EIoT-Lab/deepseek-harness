@@ -159,10 +159,12 @@ export interface ConnectionFetchRoute {
   readonly requestBody: ConnectionRequestBodyMode
   /**
    * Handle one request after the physical carrier has applied its trust and
-   * authentication policy. Only owner Peers reach an exact route; the shared
-   * handler answers 403 for every other principal.
+   * authentication policy. Non-owner Peers also require the route's explicit
+   * authorization.
    */
-  readonly fetch: (request: Request) => Promise<Response>
+  readonly fetch: (request: Request, peer: PeerScope) => Promise<Response>
+  /** Authorize a non-owner Peer for this exact route. */
+  readonly allowPeer?: (peer: PeerScope) => boolean
 }
 
 /** Host registry for exact Fetch routes that cannot use JSON Remote invocation. */
@@ -208,7 +210,7 @@ export interface HostConnectionHandle {
   readonly rpc: HostConnectionRpc
   /** Exact Fetch routes for streaming or browser-native responses. */
   readonly fetch: HostConnectionFetch
-  /** The owner Peer every authenticated browser connection shares. */
+  /** The Peer shared by owner browser credentials. */
   readonly browserPeer: PeerScope
 
   /**
@@ -266,15 +268,17 @@ export interface HostConnectionHandle {
   authorizeIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): boolean
 
   /**
-   * Mint the standard owner browser cookie after an injected authentication
-   * provider has verified the request. Connection still enforces its Host and
+   * Mint a browser cookie after an injected authentication provider has
+   * verified the request. Connection still enforces its Host and
    * Origin fence; the caller owns identity verification and one-time replay protection.
    * @param request - verified GET request carrying the browser authority.
    * @param response - response receiving the cookie and clean redirect.
    * @param location - clean redirect after issuance; defaults to the current directory.
+   * @param principal - verified non-owner identity. Omission uses the legacy owner cookie.
+   * @param initialize - attaches provider-owned state before exposing a restricted Peer.
    * @returns true when the session was issued, false after a refusal response.
    */
-  authorizeBrowserSession(request: ConnectionIndexRequest, response: ConnectionIndexResponse, location?: string): boolean
+  authorizeBrowserSession(request: ConnectionIndexRequest, response: ConnectionIndexResponse, location?: string, principal?: Exclude<Principal, { kind: 'owner' }>, initialize?: (peer: PeerScope) => void): boolean
 
   /**
    * Expire the authority-bound browser cookie after an injected identity

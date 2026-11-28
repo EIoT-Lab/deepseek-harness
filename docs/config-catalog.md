@@ -1754,6 +1754,8 @@ export interface Config {
 export interface Config {
   /** Absolute path of index.html inside the dist root. */
   distIndex: string
+  /** Same-origin location returned instead of Connection's unauthenticated index response. */
+  unauthorizedRedirect?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-host-frontend-static -->
@@ -3931,6 +3933,45 @@ export type ShellDialect = 'bash' | 'pwsh'
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-terminal-bash -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-thingsboard -->
+<a id="deepseek-aidsh-thingsboard"></a>
+
+## `@deepseek-ai/dsh-thingsboard`
+
+- `inject`: `webServer` · `connection` · `credentials`
+- `source`: [`packages/integration/thingsboard/src/index.ts:99`](../packages/integration/thingsboard/src/index.ts)
+
+```ts config-catalog
+/** Host deployment settings for ThingsBoard and the one-time sign-in exchange. */
+export interface Config {
+  /** ThingsBoard origin, without `/api`. */
+  readonly baseUrl: string
+  /** Internal endpoint that atomically redeems a browser ticket. */
+  readonly ssoExchangeUrl: string
+  /** Credential reference holding the API-to-DSH exchange secret. */
+  readonly ssoExchangeSecretEnv: string
+  /** Immutable ThingsBoard user id assigned to this DSH instance. */
+  readonly instanceId?: string
+  /** Issue restricted browser Peers and retain each grant in its login scope. */
+  readonly sharedBrowser?: boolean
+  /** Host directory for personal chat workspaces in the shared browser profile. */
+  readonly sharedWorkspaceRoot?: string
+  /** Maximum wait for each ThingsBoard authentication request. */
+  readonly requestTimeoutMs: number
+  /** Lifetime of the one-time browser-session completion token. */
+  readonly loginCompletionTtlSeconds: number
+  /** ThingsBoard device UUID for the R-01 pilot. */
+  readonly r01DeviceId?: string
+  /** Temperature telemetry key whose values are in degrees Celsius. */
+  readonly r01TemperatureKey?: string
+  /** Use the EIoT navigation and header in browser builds. */
+  readonly eiotShell?: boolean
+  /** Directory containing the chem_vis manifest and factory GLB. */
+  readonly chemVisModelsDir?: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-thingsboard -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-time-context -->
 <a id="deepseek-aidsh-time-context"></a>
 
@@ -4688,6 +4729,8 @@ export interface Config {
    * Absent or YAML `null` advertises the bind-address URL.
    */
   publicUrl?: string
+  /** Same-origin sign-in page used instead of the process-token browser handoff. */
+  signInPath?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-web-app -->
@@ -4954,6 +4997,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-client-ui-sidebar-terminal` | — | [`packages/client/ui-sidebar-terminal/src/index.ts`](../packages/client/ui-sidebar-terminal/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-skill` | — | [`packages/client/ui-skill/src/index.ts`](../packages/client/ui-skill/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-subagent` | — | [`packages/client/ui-subagent/src/index.ts`](../packages/client/ui-subagent/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-thingsboard-home` | — | [`packages/client/ui-thingsboard-home/src/index.ts`](../packages/client/ui-thingsboard-home/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-tool` | — | [`packages/client/ui-tool/src/index.ts`](../packages/client/ui-tool/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-user-questions` | — | [`packages/client/ui-user-questions/src/index.ts`](../packages/client/ui-user-questions/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-workflow-run` | — | [`packages/client/ui-workflow-run/src/index.ts`](../packages/client/ui-workflow-run/src/index.ts) |

@@ -152,6 +152,7 @@ export function SidebarRoot({
   collapsed,
   width,
   drawer,
+  workspaceOnly,
   startSession,
   toggleSidebar,
   selectPanel,
@@ -328,13 +329,14 @@ export function SidebarRoot({
           traffic lights and keeps the toggle at the sidebar's top-right. */}
       {darwinDesktop && <div className={css.topStrip} data-window-drag>{toggle}</div>}
       <div className={css.logoRow} data-window-drag>
+        {workspaceOnly && wide && <h2 className={css.workspaceHeading}>{t('workspace.sessions')}</h2>}
         {/* Expanded, the brand doubles as a New Session shortcut while the
             access snapshot allows `session/create` — except on
             macOS, where it stays part of the logo row's window-drag surface
             (a button would subtract itself through the global no-drag rule);
             the collapsed rail's logo is the expand toggle below instead.
             Mouse clicks on the local-build fallbacks copy the version instead. */}
-        {wide && (() => {
+        {!workspaceOnly && wide && (() => {
           const identity = (
             <span className={css.brandIdentity} aria-hidden="true">
               <span className={css.brandMark}>
@@ -407,7 +409,7 @@ export function SidebarRoot({
           className={css.scrollArea}
           data-sidebar-scrollport={wide ? '' : undefined}
         >
-          {panels.length > 0 && (
+          {!workspaceOnly && panels.length > 0 && (
             <nav className={css.panelList} aria-label={t('panels.label')}>
               {panels.filter(({ id }) => id === FIXED_PANEL_ID || !hasEntryActions || !unpinned.includes(id)).map(({ id, label }) => (
                 <PanelRow
@@ -460,12 +462,12 @@ export function SidebarRoot({
 
       {/* Footer actions stack above Settings in both sidebar widths. */}
       <div className={css.footArea}>
-        <div className={css.footerActions}>
+        {!workspaceOnly && <div className={css.footerActions}>
           {renderSlot('sidebar.footer.action', { wide })}
-        </div>
-        <div className={css.settingsArea}>
+        </div>}
+        {!workspaceOnly && <div className={css.settingsArea}>
           {renderSlot('sidebar.settings', { wide })}
-        </div>
+        </div>}
       </div>
     </div>
   )

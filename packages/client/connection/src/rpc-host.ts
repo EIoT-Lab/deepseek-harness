@@ -42,6 +42,12 @@ interface PeerRecord {
   ownsSocket: boolean
 }
 
+interface BrowserPeerRecord {
+  readonly peer: Peer
+  readonly expiresAt: number
+  timer: ReturnType<typeof setTimeout>
+}
+
 interface ConnectionRpcInterceptor {
   readonly matches: ConnectionRpcEndpointMatcher
   readonly fetchHandler: ConnectionFetchHandler
@@ -51,6 +57,7 @@ interface RegisteredFetchRoute {
   readonly methods: ReadonlySet<string>
   readonly requestBody: ConnectionFetchRoute['requestBody']
   readonly fetch: ConnectionFetchRoute['fetch']
+  readonly allowPeer: ConnectionFetchRoute['allowPeer']
 }
 
 interface ConnectionServerResponse {
@@ -68,9 +75,10 @@ declare module '@deepseek-ai/cordis' {
 
 /** Host Connection service whose channel registrations belong to the caller fiber. */
 export class HostConnectionService extends Service implements HostConnectionHandle {
-  /** The Peer every authenticated browser connection shares. */
+  /** The Peer shared by legacy owner browser connections. */
   readonly browserPeer: PeerScope
   private readonly peers = new Map<PeerId, PeerRecord>()
+  private readonly browserPeers = new Map<PeerId, BrowserPeerRecord>()
   private readonly owner: Context
   private disposed = false
   private readonly interceptors = new Map<string, ConnectionRpcInterceptor>()
@@ -95,6 +103,11 @@ export class HostConnectionService extends Service implements HostConnectionHand
     ctx.effect(() => async () => {
       this.disposed = true
       const peers = [this.browserPeer, ...Array.from(this.peers.values(), record => record.peer)]
+      for (const record of this.browserPeers.values()) {
+        clearTimeout(record.timer)
+        peers.push(record.peer)
+      }
+      this.browserPeers.clear()
       this.peers.clear()
       await Promise.all(peers.map(peer => peer.dispose()))
     }, 'client-connection: Peer scopes')
@@ -125,12 +138,17 @@ export class HostConnectionService extends Service implements HostConnectionHand
     return 'rejection' in admission ? admission.rejection : undefined
   }
 
-  /** Browser requests share an owner Peer; API HTTP does not depend on an attached socket. */
+  /** Resolve the request credential to its live Peer. */
   admit(request: ConnectionTrustRequest): PeerAdmission {
     if (!this.isTrusted(request)) return { rejection: 403 }
     if (this.disposed) return { rejection: 401 }
     const secure = this.owner.get('webServer')?.protocol === 'https:'
     if (this.browserAuth.isAuthenticated(request, secure)) return { peer: this.browserPeer }
+    const browserId = this.browserAuth.authenticateBrowserPeer(request, secure)
+    if (browserId !== undefined) {
+      const record = this.browserPeers.get(browserId)
+      return record === undefined ? { rejection: 401 } : { peer: record.peer }
+    }
     const id = this.browserAuth.authenticateApi(request, secure)
     const record = id === undefined ? undefined : this.peers.get(id)
     return record === undefined ? { rejection: 401 } : { peer: record.peer }
@@ -191,22 +209,34 @@ export class HostConnectionService extends Service implements HostConnectionHand
    * Authenticate an index request; native TLS listeners mint Secure cookies.
    */
   authorizeIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): boolean {
-    return this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:')
+    return this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:',
+      id => this.browserPeers.has(id))
   }
 
-  /** Mint the normal browser cookie after a trusted in-process provider verifies the user. */
-  authorizeBrowserSession(request: ConnectionIndexRequest, response: ConnectionIndexResponse, location = './'): boolean {
+  /** Bind the signed browser cookie to the verified principal when supplied. */
+  authorizeBrowserSession(
+    request: ConnectionIndexRequest,
+    response: ConnectionIndexResponse,
+    location = './',
+    principal?: Exclude<Principal, { kind: 'owner' }>,
+    initialize?: (peer: PeerScope) => void,
+  ): boolean {
     if (!this.isTrusted(request) || this.disposed) {
       response.writeHead(this.disposed ? 401 : 403, { 'cache-control': 'no-store' })
       response.end(this.disposed ? 'unauthorized' : 'forbidden')
       return false
     }
-    return this.browserAuth.authorizeTrustedSession(
+    const secure = this.owner.get('webServer')?.protocol === 'https:'
+    const previous = this.browserAuth.authenticateBrowserPeer(request, secure)
+    const issued = this.browserAuth.authorizeTrustedSession(
       request,
       response,
-      this.owner.get('webServer')?.protocol === 'https:',
+      secure,
       location,
+      principal === undefined ? undefined : expiresAt => this.publishBrowserPeer(principal, expiresAt, initialize),
     )
+    if (issued && previous !== undefined) this.revokeBrowserPeer(previous)
+    return issued
   }
 
   /** Expire the normal browser cookie after a trusted provider signs out. */
@@ -216,12 +246,42 @@ export class HostConnectionService extends Service implements HostConnectionHand
       response.end(this.disposed ? 'unauthorized' : 'forbidden')
       return false
     }
-    return this.browserAuth.clearTrustedSession(
+    const secure = this.owner.get('webServer')?.protocol === 'https:'
+    const id = this.browserAuth.authenticateBrowserPeer(request, secure)
+    const cleared = this.browserAuth.clearTrustedSession(
       request,
       response,
-      this.owner.get('webServer')?.protocol === 'https:',
+      secure,
       location,
     )
+    if (cleared && id !== undefined) this.revokeBrowserPeer(id)
+    return cleared
+  }
+
+  private publishBrowserPeer(principal: Exclude<Principal, { kind: 'owner' }>, expiresAt: number, initialize?: (peer: PeerScope) => void): PeerId {
+    const peer = new Peer(this.owner, { principal })
+    const schedule = (): ReturnType<typeof setTimeout> => setTimeout(() => {
+      const record = this.browserPeers.get(peer.id)
+      if (record === undefined) return
+      if (record.expiresAt > Date.now()) record.timer = schedule()
+      else this.revokeBrowserPeer(peer.id)
+    }, Math.max(0, Math.min(expiresAt - Date.now(), 2_147_483_647))).unref()
+    this.browserPeers.set(peer.id, { peer, expiresAt, timer: schedule() })
+    try {
+      initialize?.(peer)
+    } catch (error) {
+      this.revokeBrowserPeer(peer.id)
+      throw error
+    }
+    return peer.id
+  }
+
+  private revokeBrowserPeer(id: PeerId): void {
+    const record = this.browserPeers.get(id)
+    if (record === undefined) return
+    this.browserPeers.delete(id)
+    clearTimeout(record.timer)
+    void record.peer.dispose().catch((error) => { this.owner.logger('client-connection').warn(error) })
   }
 
   /** Add this process's launch token to the clean application URL. */
@@ -246,9 +306,10 @@ export class HostConnectionService extends Service implements HostConnectionHand
         const pathname = new URL(request.url).pathname
         const route = this.fetchRoutes.get(pathname)
         if (route?.methods.has(request.method) === true) {
-          // Exact routes bypass Gateway access checks, so only the owner reaches them.
-          if (peer.principal.kind !== 'owner') return Promise.resolve(new Response('forbidden', { status: 403 }))
-          return route.fetch(request)
+          if (peer.signal.aborted || (peer.principal.kind !== 'owner' && route.allowPeer?.(peer) !== true)) {
+            return Promise.resolve(new Response('forbidden', { status: 403 }))
+          }
+          return route.fetch(request, peer)
         }
         const endpoint = endpointFromPath(channel, pathname)
         const interceptor = this.interceptors.get(channel)
@@ -269,6 +330,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
       methods: new Set(route.methods),
       requestBody: route.requestBody,
       fetch: route.fetch,
+      allowPeer: route.allowPeer,
     }
     return owner.effect(() => {
       if (this.fetchRoutes.has(route.path)) {

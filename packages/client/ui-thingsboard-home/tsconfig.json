@@ -9,6 +9,7 @@
     { "path": "../ui-sidebar" },
     { "path": "../ui-primitives" },
     { "path": "../ui-renderer" },
-    { "path": "../ui-slots" }
+    { "path": "../ui-slots" },
+    { "path": "../ui-workspace" }
   ]
 }

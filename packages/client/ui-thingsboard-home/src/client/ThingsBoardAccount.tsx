@@ -10,10 +10,12 @@ interface Injected {
   readonly useAccount: SnapshotSelectorHook<AccountSnapshot>
 }
 
-type Props = PropsRuntime<'sidebar.footer.action'> & InjectFace<Injected> & PropsLocale<'thingsboard.home'>
+type Props = Pick<PropsRuntime<'sidebar.footer.action'>, 'wide'> & InjectFace<Injected> & PropsLocale<'thingsboard.home'> & {
+  readonly side?: 'top' | 'bottom'
+}
 
 /** ThingsBoard identity and sign-out launcher in the sidebar footer. */
-export function ThingsBoardAccount({ useAccount, wide, t }: Props) {
+export function ThingsBoardAccount({ useAccount, wide, side = 'top', t }: Props) {
   const account = useAccount(value => value)
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -36,7 +38,7 @@ export function ThingsBoardAccount({ useAccount, wide, t }: Props) {
   return <div className={css.root}>
     <Menu
       open={open}
-      side="top"
+      side={side}
       portal
       autoFocus
       onClose={() => { setOpen(false) }}

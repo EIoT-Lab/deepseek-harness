@@ -94,6 +94,10 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      * Session binding and remains mounted across main-panel navigation.
      */
     'shell.bottom': { kind: 'single'; scope: 'root' }
+    /** Optional application chrome around the frame, including its native workspace sidebar. */
+    'shell.chrome': { kind: 'hoc'; scope: 'root' }
+    /** Settings launcher and dialog in application-owned navigation. */
+    'shell.settings': { kind: 'single'; scope: 'root'; owner: { wide: boolean } }
     /**
      * Frame-wide floating layer, above every column and outside their scroll
      * containers. Deliberately generic and unowned by any feature: a badge, a
@@ -129,6 +133,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
 /** Sidebar owner share: live column state from the frame's concession solve. */
 export interface SidebarOwnerProps {
+  /** Application chrome owns global navigation while this sidebar hosts workspaces. */
+  workspaceOnly?: boolean
   /** True when closed; a drawer is hidden, while other browser columns retain a rail. */
   collapsed: boolean
   /** Rendered sidebar width in px; a hidden drawer retains its expanded width. */
@@ -197,11 +203,20 @@ export function apply(ctx: ClientContext): void {
         'main': { kind: 'keyed', scope: 'root' },
         'rightbar': { kind: 'single', scope: 'root' },
         'shell.bottom': { kind: 'single', scope: 'root' },
+        'shell.chrome': { kind: 'hoc', scope: 'root' },
         'shell.overlay': { kind: 'list', scope: 'root' },
         'shell.leading': { kind: 'single', scope: 'root' },
       },
       store,
-      inject: (): AppFrameInjected => ({ hooks: { foldedLandscape } }),
+      inject: (): AppFrameInjected => ({
+        hooks: {
+          foldedLandscape,
+          hasChrome: {
+            getSnapshot: () => ctx.slots.entries('shell.chrome').length > 0,
+            subscribe: listener => ctx.slots.subscribe('shell.chrome', listener),
+          },
+        },
+      }),
     }, AppFrame)
     const disposeShortcut = ctx.shortcuts.register({
       id: 'sidebar.left.toggle' as ShortcutCommandId, label: () => t('toggle'), aliases: ['sidebar', 'toggle left sidebar'],
