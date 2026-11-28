@@ -3,9 +3,9 @@ import { useState, type ReactNode } from 'react'
 import {
   IconAgentPresetOutlineRegular, IconClockOutlineRegular, IconDataOutlineRegular,
   IconGaugeOutlineRegular, IconNewChatOutlineRegular, IconPanelLeftOutlineRegular,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
-import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AccountSnapshot } from './AccountSource.ts'
 import { ThingsBoardAccount } from './ThingsBoardAccount.tsx'
 import css from './EiotShell.module.css'
@@ -50,4 +50,3 @@ export function EiotShell({ children, usePanelInfo, useAccount, renderSlot, sele
     <div className={css.body}>{children}</div>
   </div>
 }
-

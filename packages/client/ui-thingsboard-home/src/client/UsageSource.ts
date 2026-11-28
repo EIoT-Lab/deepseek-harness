@@ -1,4 +1,4 @@
-import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 export const METRICS = ['activeDevicesCountHourly', 'transportMsgCountHourly', 'storageDataPointsCountHourly'] as const
 export type Metric = typeof METRICS[number]

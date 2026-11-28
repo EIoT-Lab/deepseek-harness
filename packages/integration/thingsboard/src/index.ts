@@ -9,21 +9,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { credentialKey, credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { CredentialRecord } from '@deepseek-ai/dsh-credentials'
-import type {} from '@deepseek-ai/dsh-client-connection'
-import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
-import { PersonalWorkspaces } from './personal-workspaces.ts'
+import type { ConnectionTrustRequest, PeerScope } from '@deepseek-ai/dsh-client-connection'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { z as wire } from 'zod'
 import { LOGIN_PAGE_CSS, LOGIN_PAGE_HTML, LOGIN_PAGE_JAVASCRIPT } from './login-page.ts'
 
 const SESSION_KEY = credentialKey('thingsboard', 'default')
 
-declare module '@deepseek-ai/dsh-typert-protocol' {
-  interface PrincipalMap {
-    /** User verified by the configured ThingsBoard instance. */
-    thingsboard: { readonly kind: 'thingsboard'; readonly userId: string }
-  }
-}
 const LOGIN_BODY_LIMIT_BYTES = 8 * 1024
 const MAX_PENDING_LOGINS = 16
 const BACKGROUND_FILE = new URL('../assets/chemistry-bg.jpg', import.meta.url)
@@ -104,11 +96,7 @@ export interface Config {
   /** Credential reference holding the API-to-DSH exchange secret. */
   readonly ssoExchangeSecretEnv: string
   /** Immutable ThingsBoard user id assigned to this DSH instance. */
-  readonly instanceId?: string
-  /** Issue restricted browser Peers and retain each grant in its login scope. */
-  readonly sharedBrowser?: boolean
-  /** Host directory for personal chat workspaces in the shared browser profile. */
-  readonly sharedWorkspaceRoot?: string
+  readonly instanceId: string
   /** Maximum wait for each ThingsBoard authentication request. */
   readonly requestTimeoutMs: number
   /** Lifetime of the one-time browser-session completion token. */
@@ -128,9 +116,7 @@ export const Config: z<Config> = z.object({
   baseUrl: z.string().role('url').required(),
   ssoExchangeUrl: z.string().role('url').required(),
   ssoExchangeSecretEnv: z.string().default('SSO_EXCHANGE_SECRET'),
-  instanceId: z.string(),
-  sharedBrowser: z.boolean().default(false),
-  sharedWorkspaceRoot: z.string(),
+  instanceId: z.string().required(),
   requestTimeoutMs: z.number().min(1000).max(60000).default(10000),
   loginCompletionTtlSeconds: z.number().min(10).max(300).default(60),
   r01DeviceId: z.string(),
@@ -149,8 +135,8 @@ const plantManifest = wire.object({
   })),
 })
 
-function registerPlantModel(ctx: Context, directory: string | undefined, allowPeer: (peer: PeerScope) => boolean): void {
-  const options = { methods: ['GET'] as const, requestBody: 'buffered' as const, allowPeer }
+function registerPlantModel(ctx: Context, directory: string | undefined): void {
+  const options = { methods: ['GET'] as const, requestBody: 'buffered' as const }
   ctx.effect(() => ctx.connection.fetch.register({
     ...options,
     path: '/api/thingsboard/eiot/plant/manifest',
@@ -183,7 +169,7 @@ function registerPlantModel(ctx: Context, directory: string | undefined, allowPe
 }
 
 /** Required Host services for routes, DSH admission, and durable credentials. */
-export const inject = ['webServer', 'connection', 'credentials']
+export const inject = ['webServer', 'connection', 'connection.authentication', 'credentials']
 
 function json(value: unknown, status = 200): Response {
   return Response.json(value, { status, headers: { 'cache-control': 'no-store' } })
@@ -207,10 +193,11 @@ function writeJson(response: ServerResponse, status: number, value: unknown): vo
   response.end(JSON.stringify(value))
 }
 
-function writeRedirect(response: ServerResponse, location: string): void {
+function writeRedirect(response: ServerResponse, location: string, cookie?: string): void {
   response.writeHead(303, {
     'cache-control': 'no-store',
     location,
+    ...cookie === undefined ? {} : { 'set-cookie': cookie },
     'referrer-policy': 'no-referrer',
   })
   response.end()
@@ -324,24 +311,14 @@ function compactNumbers(value: wire.infer<typeof usageSchema>): Record<string, n
 }
 
 class ThingsBoardClient {
-  private refreshPending: Promise<wire.infer<typeof grantSchema> | undefined> | undefined
-
-  constructor(
-    private readonly ctx: Context,
-    private readonly config: Config,
-    private readonly scoped?: { grant: wire.infer<typeof grantSchema>; signal: AbortSignal },
-  ) {}
+  constructor(private readonly ctx: Context, private readonly config: Config) {}
 
   async session(): Promise<wire.infer<typeof grantSchema> | undefined> {
-    if (this.scoped !== undefined) return this.scoped.signal.aborted ? undefined : this.scoped.grant
-    return grantFromRecord(await this.ctx.credentials.readRecord(SESSION_KEY))
+    const grant = grantFromRecord(await this.ctx.credentials.readRecord(SESSION_KEY))
+    return grant?.instanceId === this.config.instanceId && userId(grant.user) === this.config.instanceId ? grant : undefined
   }
 
   async save(grant: wire.infer<typeof grantSchema>): Promise<void> {
-    if (this.scoped !== undefined) {
-      if (!this.scoped.signal.aborted) this.scoped.grant = grant
-      return
-    }
     await this.ctx.credentials.modifyRecord(SESSION_KEY, () => Promise.resolve({ kind: 'grant', payload: grant }))
   }
 
@@ -351,41 +328,20 @@ class ThingsBoardClient {
     const send = (token: string) => {
       const headers = new Headers(init?.headers)
       headers.set('X-Authorization', `Bearer ${token}`)
-      const timeout = AbortSignal.timeout(this.config.requestTimeoutMs)
-      const signals = [timeout, init?.signal, this.scoped?.signal].filter(signal => signal != null)
-      return fetch(`${this.config.baseUrl.replace(/\/$/u, '')}/api${path}`, { ...init, headers, signal: AbortSignal.any(signals) })
+      return fetch(`${this.config.baseUrl.replace(/\/$/u, '')}/api${path}`, { ...init, headers })
     }
     const first = await send(grant.accessToken)
     if (first.status !== 401) return first
-    await first.body?.cancel()
-    if (this.scoped !== undefined) {
-      const next = await this.refreshScoped(grant)
-      return next === undefined ? new Response('ThingsBoard sign-in expired', { status: 401 }) : send(next.accessToken)
-    }
-    const next = await this.refreshGrant(grant)
-    return next === undefined ? new Response('ThingsBoard sign-in expired', { status: 401 }) : send(next.accessToken)
-  }
-
-  private async refreshScoped(grant: wire.infer<typeof grantSchema>): Promise<wire.infer<typeof grantSchema> | undefined> {
-    const current = await this.session()
-    if (current !== grant) return current
-    this.refreshPending ??= this.refreshGrant(grant).finally(() => { this.refreshPending = undefined })
-    return this.refreshPending
-  }
-
-  private async refreshGrant(grant: wire.infer<typeof grantSchema>): Promise<wire.infer<typeof grantSchema> | undefined> {
-    const timeout = AbortSignal.timeout(this.config.requestTimeoutMs)
     const refreshed = await fetch(`${this.config.baseUrl.replace(/\/$/u, '')}/api/auth/token`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ refreshToken: grant.refreshToken }),
-      signal: this.scoped === undefined ? timeout : AbortSignal.any([timeout, this.scoped.signal]),
     })
-    if (!refreshed.ok) return undefined
+    if (!refreshed.ok) return new Response('ThingsBoard sign-in expired', { status: 401 })
     const pair = tokenPairSchema.parse(await refreshed.json())
     const next = { ...grant, accessToken: pair.token, refreshToken: pair.refreshToken }
     await this.save(next)
-    return this.scoped?.signal.aborted ? undefined : next
+    return send(next.accessToken)
   }
 
   async r01Temperature(deviceId: string, key: string): Promise<Response> {
@@ -494,30 +450,14 @@ async function redeem(
       'content-type': 'application/json',
       'X-SSO-Exchange-Secret': resolved.value,
     },
-    body: JSON.stringify(config.sharedBrowser ? { ticket } : { ticket, instanceId: config.instanceId }),
-    signal: AbortSignal.timeout(config.requestTimeoutMs),
+    body: JSON.stringify({ ticket, instanceId: config.instanceId }),
   })
   if (!response.ok) throw new Error(`thingsboard: SSO ticket exchange failed with ${String(response.status)}`)
-  const payload: unknown = await response.json()
-  if (config.sharedBrowser) {
-    const pair = grantSchema.pick({ accessToken: true, refreshToken: true }).parse(payload)
-    const user = await authenticatedUser(config, pair.accessToken)
-    return { version: 1, instanceId: userId(user), ...pair, user }
-  }
-  const grant = grantSchema.parse(payload)
+  const grant = grantSchema.parse(await response.json())
   if (grant.instanceId !== config.instanceId || userId(grant.user) !== config.instanceId) {
     throw new Error('thingsboard: SSO identity does not match this DSH instance')
   }
   return grant
-}
-
-async function authenticatedUser(config: Config, accessToken: string): Promise<wire.infer<typeof userSchema>> {
-  const response = await fetch(`${config.baseUrl.replace(/\/$/u, '')}/api/auth/user`, {
-    headers: { 'X-Authorization': `Bearer ${accessToken}` },
-    signal: AbortSignal.timeout(config.requestTimeoutMs),
-  })
-  if (!response.ok) throw new Error('thingsboard: could not verify authenticated user')
-  return userSchema.parse(await response.json())
 }
 
 async function authenticate(
@@ -537,21 +477,39 @@ async function authenticate(
     const pair = tokenPairSchema.safeParse(await loginResponse.json())
     if (!pair.success) return { code: 'thingsboard-unavailable' }
 
-    const user = await authenticatedUser(config, pair.data.token)
-    const identity = userId(user)
-    if (!config.sharedBrowser && identity !== config.instanceId) return { code: 'invalid-credentials' }
+    const userResponse = await fetch(`${baseUrl}/api/auth/user`, {
+      headers: { 'X-Authorization': `Bearer ${pair.data.token}` },
+      signal: AbortSignal.timeout(config.requestTimeoutMs),
+    })
+    if (!userResponse.ok) return { code: 'thingsboard-unavailable' }
+    const user = userSchema.safeParse(await userResponse.json())
+    if (!user.success || userId(user.data) !== config.instanceId) return { code: 'invalid-credentials' }
     return {
       grant: {
         version: 1,
-        instanceId: identity,
+        instanceId: config.instanceId,
         accessToken: pair.data.token,
         refreshToken: pair.data.refreshToken,
-        user,
+        user: user.data,
       },
     }
   } catch {
     return { code: 'thingsboard-unavailable' }
   }
+}
+
+function header(request: ConnectionTrustRequest, name: string): string | undefined {
+  const value = request.headers instanceof Headers ? request.headers.get(name) : request.headers[name]
+  return typeof value === 'string' ? value : undefined
+}
+
+function cookieName(request: ConnectionTrustRequest): string {
+  return `dsh-thingsboard-${hashToken(header(request, 'host')?.toLowerCase() ?? '')}`
+}
+
+function browserToken(request: ConnectionTrustRequest): string | undefined {
+  const prefix = `${cookieName(request)}=`
+  return header(request, 'cookie')?.split(';').map(part => part.trim()).find(part => part.startsWith(prefix))?.slice(prefix.length)
 }
 
 /**
@@ -560,7 +518,6 @@ async function authenticate(
  * @param config - ThingsBoard and SSO deployment settings.
  */
 export function apply(ctx: Context, config: Config): void {
-  if (!config.sharedBrowser && !config.instanceId) throw new Error('Configure the ThingsBoard instance user ID for legacy sign-in')
   const { r01DeviceId, r01TemperatureKey } = config
   if (r01DeviceId !== undefined || r01TemperatureKey !== undefined) {
     if (r01DeviceId === undefined || !wire.uuid().safeParse(r01DeviceId).success
@@ -570,78 +527,116 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
   const client = new ThingsBoardClient(ctx, config)
-  const workspaceRoot = config.sharedWorkspaceRoot
-  let personalWorkspaces: PersonalWorkspaces | undefined
-  if (config.sharedBrowser && workspaceRoot !== undefined) {
-    ctx.inject(['remoteAccess', 'workspaceRegistry', 'agentPresets'], (scope) => {
-      personalWorkspaces = new PersonalWorkspaces(scope, workspaceRoot)
-      scope.effect(() => () => { personalWorkspaces = undefined }, 'thingsboard: personal workspace provisioning')
-    })
+  const pending = new PendingLogins(config.loginCompletionTtlSeconds * 1000)
+  const sessions = new Map<string, { peer: PeerScope; expires: number; timer?: NodeJS.Timeout }>()
+  const drop = async (key: string): Promise<void> => {
+    const session = sessions.get(key)
+    if (session === undefined) return
+    sessions.delete(key)
+    clearTimeout(session.timer)
+    await session.peer.dispose()
   }
-  const browserClients = new WeakMap<PeerScope, ThingsBoardClient>()
-  const allowPeer = (peer: PeerScope): boolean => browserClients.has(peer)
-  const servingClient = (peer: PeerScope): ThingsBoardClient | undefined => config.sharedBrowser ? browserClients.get(peer) : client
-  const notSignedIn = () => json({ code: 'not-signed-in' }, 401)
-  const issueSession = async (request: IncomingMessage, response: ServerResponse, grant: wire.infer<typeof grantSchema>): Promise<void> => {
-    if (config.sharedBrowser) {
-      if (workspaceRoot !== undefined) {
-        if (personalWorkspaces === undefined) throw new Error('ThingsBoard personal workspace service is unavailable')
-        await personalWorkspaces.prepare(userId(grant.user))
-      }
-      ctx.connection.authorizeBrowserSession(request, response, '/', {
-        kind: 'thingsboard', userId: userId(grant.user),
-      }, (peer) => {
-        browserClients.set(peer, new ThingsBoardClient(ctx, config, { grant, signal: peer.signal }))
-        peer.signal.addEventListener('abort', () => { browserClients.delete(peer) }, { once: true })
-      })
+  ctx.effect(() => async () => { await Promise.all([...sessions.keys()].map(drop)) }, 'thingsboard: browser sessions')
+  const maxAgeSeconds = 30 * 24 * 60 * 60
+  const authenticateBrowser = (request: ConnectionTrustRequest) => {
+    const token = browserToken(request)
+    if (token === undefined) return undefined
+    const key = hashToken(`${cookieName(request)}=${token}`)
+    const session = sessions.get(key)
+    return session !== undefined && session.expires > Date.now() ? session.peer : undefined
+  }
+  ctx.connection.authentication.register({ authenticate: authenticateBrowser })
+  const cookie = (request: IncomingMessage, value: string, maxAge: number): string =>
+    `${cookieName(request)}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${ctx.webServer.protocol === 'https:' ? '; Secure' : ''}`
+  const revoke = async (request: IncomingMessage): Promise<void> => {
+    const token = browserToken(request)
+    if (token !== undefined) await drop(hashToken(`${cookieName(request)}=${token}`))
+  }
+  const issue = async (request: IncomingMessage, response: ServerResponse, grant: wire.infer<typeof grantSchema>): Promise<void> => {
+    await client.save(grant)
+    await revoke(request)
+    if (sessions.size >= 256) {
+      writeText(response, 503, 'Too many active browser logins. Try again later.')
       return
     }
-    await client.save(grant)
-    ctx.connection.authorizeBrowserSession(request, response, '/')
+    const token = randomBytes(32).toString('base64url')
+    const peer = ctx.connection.createPeer({ principal: { kind: 'owner' } })
+    const key = hashToken(`${cookieName(request)}=${token}`)
+    const session: { peer: PeerScope; expires: number; timer?: NodeJS.Timeout } = {
+      peer, expires: Date.now() + maxAgeSeconds * 1000,
+    }
+    const scheduleExpiry = (): void => {
+      const remaining = session.expires - Date.now()
+      if (remaining <= 0) {
+        void drop(key).catch((error: unknown) => { ctx.logger('thingsboard').warn(error) })
+        return
+      }
+      session.timer = setTimeout(scheduleExpiry, Math.min(remaining, 2_147_483_647))
+      session.timer.unref()
+    }
+    sessions.set(key, session)
+    scheduleExpiry()
+    writeRedirect(response, '/', cookie(request, token, maxAgeSeconds))
   }
-  registerPlantModel(ctx, config.chemVisModelsDir, allowPeer)
-  if (config.eiotShell === true) {
-    ctx.on('webserver/index-inject', (table) => {
-      table.push({ kind: 'global', name: '__DSH_EIOT_SHELL__', value: true })
-    })
-  }
+  ctx.on('webserver/entry-url', (baseUrl, entries) => {
+    entries.push({ label: 'dsh web', url: baseUrl, open: true })
+  })
+  ctx.on('webserver/request', async (request, response, next) => {
+    const path = new URL(request.url ?? '/', 'http://dsh.invalid').pathname
+    if (request.method === 'GET' && (path === '/' || path === '/index.html')) {
+      const admission = ctx.connection.admit(request)
+      if ('rejection' in admission && admission.rejection === 401) {
+        writeRedirect(response, '/login')
+        return
+      }
+    }
+    await next()
+  })
+  registerPlantModel(ctx, config.chemVisModelsDir)
+  ctx.on('webserver/index-inject', (table) => {
+    table.push({ kind: 'global', name: '__DSH_THINGSBOARD__', value: true })
+    if (config.eiotShell) table.push({ kind: 'global', name: '__DSH_EIOT_SHELL__', value: true })
+  })
   ctx.effect(() => ctx.connection.fetch.register({
     path: '/api/thingsboard/eiot/r01/temperature', methods: ['GET'], requestBody: 'buffered',
-    allowPeer,
-    fetch: async (_request, peer) => {
+    fetch: async () => {
       if (r01DeviceId === undefined || r01TemperatureKey === undefined) return json({ code: 'not-configured' }, 404)
       try {
-        return await (servingClient(peer)?.r01Temperature(r01DeviceId, r01TemperatureKey) ?? notSignedIn())
+        return await client.r01Temperature(r01DeviceId, r01TemperatureKey)
       } catch (error) {
         ctx.logger('thingsboard').warn(error)
         return json({ code: 'telemetry-unavailable' }, 502)
       }
     },
   }), 'thingsboard: R-01 temperature endpoint')
-  const pending = new PendingLogins(config.loginCompletionTtlSeconds * 1000)
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: '/login',
+    auth: 'anonymous',
     resource: () => Promise.resolve(staticResponse(LOGIN_PAGE_HTML, 'text/html; charset=utf-8')),
   }), 'thingsboard: login page')
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: '/auth/thingsboard/login.css',
+    auth: 'anonymous',
     resource: () => Promise.resolve(staticResponse(LOGIN_PAGE_CSS, 'text/css; charset=utf-8')),
   }), 'thingsboard: login stylesheet')
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: '/auth/thingsboard/login.js',
+    auth: 'anonymous',
     resource: () => Promise.resolve(staticResponse(LOGIN_PAGE_JAVASCRIPT, 'text/javascript; charset=utf-8')),
   }), 'thingsboard: login script')
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: '/auth/thingsboard/chemistry-bg.jpg',
+    auth: 'anonymous',
     resource: async () => staticResponse(await readFile(BACKGROUND_FILE), 'image/jpeg'),
   }), 'thingsboard: login background')
   const login: WebRoute = {
     kind: 'exact',
     path: '/auth/thingsboard/login',
+    auth: 'anonymous',
     handler: async (request, response) => {
       if (request.method !== 'POST' || !sameOrigin(request)) {
         writeJson(response, 403, { code: 'forbidden' })
@@ -671,6 +666,7 @@ export function apply(ctx: Context, config: Config): void {
   const complete: WebRoute = {
     kind: 'exact',
     path: '/auth/thingsboard/complete',
+    auth: 'anonymous',
     handler: async (request, response) => {
       const url = new URL(request.url ?? '/', 'http://dsh.invalid')
       const tokens = url.searchParams.getAll('token')
@@ -685,7 +681,7 @@ export function apply(ctx: Context, config: Config): void {
         return
       }
       try {
-        await issueSession(request, response, grant)
+        await issue(request, response, grant)
       } catch (error) {
         ctx.logger('thingsboard').warn(error)
         writeText(response, 500, 'Could not complete sign-in. Return to login and try again.\n')
@@ -697,6 +693,7 @@ export function apply(ctx: Context, config: Config): void {
   const callbackSlash: WebRoute = {
     kind: 'exact',
     path: '/auth/thingsboard/',
+    auth: 'anonymous',
     handler: (request, response) => {
       if (request.method !== 'GET') {
         writeText(response, 405, 'Method not allowed.\n')
@@ -710,6 +707,7 @@ export function apply(ctx: Context, config: Config): void {
   const callback: WebRoute = {
     kind: 'exact',
     path: '/auth/thingsboard',
+    auth: 'anonymous',
     handler: async (request: IncomingMessage, response: ServerResponse) => {
       const url = new URL(request.url ?? '/', 'http://dsh.invalid')
       const tickets = url.searchParams.getAll('ticket')
@@ -724,7 +722,7 @@ export function apply(ctx: Context, config: Config): void {
       }
       try {
         const grant = await redeem(ctx, config, ticket)
-        await issueSession(request, response, grant)
+        await issue(request, response, grant)
       } catch (error) {
         ctx.logger('thingsboard').warn(error)
         writeText(response, 401, 'Sign-in link expired or could not be verified. Return to login and try again.\n')
@@ -735,37 +733,36 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => ctx.webServer.register(callback), 'thingsboard: SSO callback')
   ctx.effect(() => ctx.connection.fetch.register({
     path: '/api/thingsboard/session', methods: ['GET'], requestBody: 'buffered',
-    allowPeer,
-    fetch: async (_request, peer) => {
-      const grant = await servingClient(peer)?.session()
+    fetch: async () => {
+      const grant = await client.session()
       return grant === undefined ? json({ code: 'not-signed-in' }, 401) : json({ user: userProjection(grant.user) })
     },
   }), 'thingsboard: session endpoint')
   const logout: WebRoute = {
     kind: 'exact',
     path: '/auth/thingsboard/logout',
+    auth: 'required',
     handler: async (request, response) => {
       if (request.method !== 'POST' || !sameOrigin(request)) {
         writeJson(response, 403, { code: 'forbidden' })
         return
       }
-      if (!config.sharedBrowser) await ctx.credentials.deleteRecord(SESSION_KEY)
-      ctx.connection.clearBrowserSession(request, response, '/login')
+      await ctx.credentials.deleteRecord(SESSION_KEY)
+      await revoke(request)
+      writeRedirect(response, '/login', cookie(request, '', 0))
     },
   }
   ctx.effect(() => ctx.webServer.register(logout), 'thingsboard: logout endpoint')
   ctx.effect(() => ctx.connection.fetch.register({
     path: '/api/thingsboard/dashboard/overview', methods: ['GET'], requestBody: 'buffered',
-    allowPeer,
-    fetch: async (_request, peer) => servingClient(peer)?.overview() ?? notSignedIn(),
+    fetch: () => client.overview(),
   }), 'thingsboard: overview endpoint')
   ctx.effect(() => ctx.connection.fetch.register({
     path: '/api/thingsboard/dashboard/usage', methods: ['GET'], requestBody: 'buffered',
-    allowPeer,
-    fetch: async (request, peer) => {
+    fetch: (request) => {
       const value = new URL(request.url).searchParams.get('metric')
       if (value === null || !Object.hasOwn(METRICS, value)) return Promise.resolve(json({ code: 'invalid-metric' }, 400))
-      return servingClient(peer)?.usage(value as Metric) ?? notSignedIn()
+      return client.usage(value as Metric)
     },
   }), 'thingsboard: usage endpoint')
 }

@@ -1,5 +1,5 @@
 /** The R-01 temperature panel and handoff to the native Conversation composer. */
-import type { InjectFace, PropsLocale, PropsRuntime, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { createTemperatureSource } from './TemperatureSource.ts'
 import { FactoryViewport } from './FactoryViewport.tsx'
 import plantCss from './FactoryViewport.module.css'

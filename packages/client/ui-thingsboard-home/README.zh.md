@@ -13,7 +13,7 @@ kind: "package-reference"
 
 ## 使用本包
 
-发布的 Web bundle 会自动注册本包。摘要与活动数据在页面可见时每 60 秒刷新一次，后续读取失败时保留上次成功的数据。管理入口打开 `/legacy/` 下对应的旧版 ThingsBoard 页面。
+Web bundle 在 `DSH_WEB_AUTH=thingsboard` 时注册本包。摘要与活动数据在页面可见时每 60 秒刷新一次，后续读取失败时保留上次成功的数据。管理入口打开 `/legacy/` 下对应的旧版 ThingsBoard 页面。
 
 以 `EIOT_WEB_SHELL=1` 启动 Web profile，可预览 EIoT OS 顶栏及可折叠的主导航。AI 工作台保留原生会话侧栏、对话及执行轨迹。桌面从 EIoT 导航底部打开原生设置，窄屏从最后一格导航打开。能力中心打开 ThingsBoard 总览，运行中心打开原生自动化任务。
 

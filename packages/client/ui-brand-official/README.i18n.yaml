@@ -3,32 +3,32 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-brand-official/README.md
 /:
-  en: 79939a3b1dc857c0
-  zh: 73e7dcf3bfc42728
+  en: a46a90b8cedd5c45
+  zh: 9b4f0d5fd9ffa945
 /deepseek-ai-dsh-client-ui-brand-official:
   en: 7cee1be833cea807
   zh: 9953e1b38cb23d34
 /deepseek-ai-dsh-client-ui-brand-official/summary:
-  en: a9b870059aad9e09
-  zh: c84dbfeedf0e8991
+  en: 784b8216e88b0578
+  zh: 70165dea21d9a2ab
 /deepseek-ai-dsh-client-ui-brand-official/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-client-ui-brand-official/use-this-package:
-  en: adcb163ddc0370db
-  zh: 61877a7054d390d5
+  en: 8144a213ca978516
+  zh: 43dfefbd708d87bf
 /deepseek-ai-dsh-client-ui-brand-official/use-this-package/choosing-the-profile:
-  en: 07a30429f84e63aa
-  zh: 5cbb92a805c9a1af
+  en: 876e7a0e21eaa396
+  zh: 596fcdec565e3eae
 /deepseek-ai-dsh-client-ui-brand-official/use-this-package/home-feedback:
   en: f79f52c71a3d1491
   zh: bda67c8b4050316a
 /deepseek-ai-dsh-client-ui-brand-official/use-this-package/replacing-the-brand:
-  en: a78afb599131348a
-  zh: 75535c375caf38c7
+  en: 3fd4b315b27cfa23
+  zh: 8f76a10d642a5811
 /deepseek-ai-dsh-client-ui-brand-official/understand-the-implementation:
-  en: 5571a3159e6e0c63
-  zh: 1dad99b1c5e7ddb5
+  en: 9aa4506e321d92e4
+  zh: 42b0d911fbf07248
 /deepseek-ai-dsh-client-ui-brand-official/further-exploration:
   en: 268cb9edf0c7d2f0
   zh: 9b75285a61b44008

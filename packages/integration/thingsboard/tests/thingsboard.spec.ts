@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
-import { Peer, type PeerScope, type Principal } from '@deepseek-ai/dsh-client-connection'
+import type { AuthenticationProvider } from '@deepseek-ai/dsh-client-connection'
 import type { CredentialRecord } from '@deepseek-ai/dsh-credentials'
 import type { WebResourceRoute, WebRoute, WebServer } from '@deepseek-ai/dsh-host-webserver'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -13,7 +13,7 @@ import { apply, Config } from '../src/index.ts'
 type RegisteredRoute = WebRoute | WebResourceRoute
 interface RegisteredFetchRoute {
   readonly path: string
-  readonly fetch: (request: Request, peer?: PeerScope) => Promise<Response>
+  readonly fetch: (request: Request) => Promise<Response>
 }
 
 afterEach(() => {
@@ -69,18 +69,18 @@ function logoutRequest(): IncomingMessage {
 }
 
 /** Mount the function plugin with in-memory route and credential providers. */
-function mounted(pilot?: Pick<Config, 'r01DeviceId' | 'r01TemperatureKey' | 'sharedBrowser'>): {
+function mounted(pilot?: Pick<Config, 'r01DeviceId' | 'r01TemperatureKey'>): {
   ctx: Context
   routes: RegisteredRoute[]
   fetchRoutes: RegisteredFetchRoute[]
   readRecord: () => CredentialRecord | undefined
-  peers: PeerScope[]
+  authenticate: AuthenticationProvider['authenticate']
 } {
   const ctx = new Context()
   const routes: RegisteredRoute[] = []
   const fetchRoutes: RegisteredFetchRoute[] = []
-  const peers: PeerScope[] = []
   let record: CredentialRecord | undefined
+  let authentication: AuthenticationProvider | undefined
   ctx.provide('webServer', {
     protocol: 'http:',
     register(route: RegisteredRoute) {
@@ -96,24 +96,11 @@ function mounted(pilot?: Pick<Config, 'r01DeviceId' | 'r01TemperatureKey' | 'sha
       return record
     },
     deleteRecord: () => { record = undefined; return Promise.resolve() },
-    resolve: () => Promise.resolve(undefined),
+    resolve: () => Promise.resolve({ value: 'fixture-exchange-secret' }),
   } as never)
   ctx.provide('connection', {
-    authorizeBrowserSession(_request: IncomingMessage, output: ServerResponse, location: string, principal?: Principal, initialize?: (peer: PeerScope) => void) {
-      if (principal !== undefined) {
-        const peer = new Peer(ctx, { principal })
-        initialize?.(peer)
-        peers.push(peer)
-      }
-      output.writeHead(303, { location, 'set-cookie': 'dsh-auth=test; HttpOnly; SameSite=Strict' })
-      output.end()
-      return true
-    },
-    clearBrowserSession(_request: IncomingMessage, output: ServerResponse, location: string) {
-      output.writeHead(303, { location, 'set-cookie': 'dsh-auth=; Max-Age=0; HttpOnly; SameSite=Strict' })
-      output.end()
-      return true
-    },
+    createPeer: () => ({ principal: { kind: 'owner' }, dispose: async () => {} }),
+    authentication: { register: (provider: AuthenticationProvider) => { authentication = provider } },
     fetch: { register: (route: RegisteredFetchRoute) => {
       fetchRoutes.push(route)
       return () => { fetchRoutes.splice(fetchRoutes.indexOf(route), 1); return Promise.resolve() }
@@ -124,11 +111,11 @@ function mounted(pilot?: Pick<Config, 'r01DeviceId' | 'r01TemperatureKey' | 'sha
     ssoExchangeUrl: 'http://api.internal/api/sso/exchange',
     ssoExchangeSecretEnv: 'SSO_EXCHANGE_SECRET',
     instanceId: 'user-1',
+    ...pilot,
     requestTimeoutMs: 10_000,
     loginCompletionTtlSeconds: 60,
-    ...pilot,
   }))
-  return { ctx, routes, fetchRoutes, readRecord: () => record, peers }
+  return { ctx, routes, fetchRoutes, readRecord: () => record, authenticate: request => authentication?.authenticate(request) }
 }
 
 function exactRoute(routes: RegisteredRoute[], path: string): RegisteredRoute {
@@ -144,53 +131,37 @@ function exactFetchRoute(routes: RegisteredFetchRoute[], path: string): Register
 }
 
 describe('ThingsBoard sign-in', () => {
-  it('keeps each authenticated user grant in its own browser Peer', async () => {
-    const host = mounted({
-      sharedBrowser: true, r01DeviceId: '12b0ab98-8eff-4792-9f18-dabd25f9588a', r01TemperatureKey: 'temperature',
-    })
-    const remote = vi.fn()
-    for (const id of ['alice', 'bob']) {
-      remote.mockResolvedValueOnce(Response.json({ token: id, refreshToken: `${id}-refresh` }))
-      remote.mockResolvedValueOnce(Response.json({ id, authority: 'CUSTOMER_USER' }))
+  it('accepts SSO grants only for the configured Host and user', async () => {
+    const host = mounted()
+    const callback = exactRoute(host.routes, '/auth/thingsboard')
+    if (!('handler' in callback)) throw new Error('callback route used a resource')
+    const grant = {
+      version: 1, instanceId: 'user-1', user: { id: 'user-1', authority: 'TENANT_ADMIN' },
+      accessToken: 'fixture-access', refreshToken: 'fixture-refresh',
     }
-    vi.stubGlobal('fetch', remote)
+    const exchange = vi.fn()
+      .mockResolvedValueOnce(Response.json({ ...grant, instanceId: 'user-2' }))
+      .mockResolvedValueOnce(Response.json({ ...grant, user: { ...grant.user, id: 'user-2' } }))
+      .mockResolvedValueOnce(Response.json(grant))
+    vi.stubGlobal('fetch', exchange)
     try {
-      const login = exactRoute(host.routes, '/auth/thingsboard/login')
-      const complete = exactRoute(host.routes, '/auth/thingsboard/complete')
-      if (!('handler' in login) || !('handler' in complete)) throw new Error('Missing login handlers')
-      for (const username of ['alice', 'bob']) {
-        const issued = response()
-        await login.handler(loginRequest({ username, password: 'test' }), issued.value)
-        const { completionUrl } = JSON.parse(issued.state.body)
-        await complete.handler(getRequest(completionUrl), response().value)
+      for (const ticket of ['wrong-host', 'wrong-user']) {
+        const denied = response()
+        await callback.handler(getRequest('/auth/thingsboard?ticket=' + ticket), denied.value)
+        expect(denied.state.status).toBe(401)
+        expect(host.readRecord()).toBeUndefined()
       }
-      expect(host.readRecord()).toBeUndefined()
-      const route = exactFetchRoute(host.fetchRoutes, '/api/thingsboard/session')
-      const req = new Request('http://dsh.local/api/thingsboard/session')
-      const [alice, bob] = host.peers
-      if (alice === undefined || bob === undefined) throw new Error('Missing restricted browser Peers')
-      expect(await (await route.fetch(req, alice)).json()).toMatchObject({ user: { id: 'alice' } })
-      expect(await (await route.fetch(req, bob)).json()).toMatchObject({ user: { id: 'bob' } })
-      const temperature = exactFetchRoute(host.fetchRoutes, '/api/thingsboard/eiot/r01/temperature')
-      remote.mockResolvedValueOnce(new Response(null, { status: 401 }))
-        .mockResolvedValueOnce(Response.json({ token: 'alice-new', refreshToken: 'alice-new-refresh' }))
-        .mockResolvedValueOnce(Response.json({ temperature: [] }))
-        .mockResolvedValueOnce(Response.json({ temperature: [] }))
-      expect((await temperature.fetch(req, alice)).status).toBe(200)
-      expect((await temperature.fetch(req, bob)).status).toBe(200)
-      const [, refresh] = remote.mock.calls[5] ?? []
-      expect(JSON.parse(refresh.body)).toEqual({ refreshToken: 'alice-refresh' })
-      for (const [index, token] of [[6, 'alice-new'], [7, 'bob']] as const) {
-        const [, options] = remote.mock.calls[index] ?? []
-        expect(new Headers(options.headers).get('x-authorization')).toBe(`Bearer ${token}`)
-      }
-      await alice.dispose()
-      expect((await route.fetch(req, alice)).status).toBe(401)
-      expect((await route.fetch(req, bob)).status).toBe(200)
+      const accepted = response()
+      await callback.handler(getRequest('/auth/thingsboard?ticket=valid'), accepted.value)
+      expect(accepted.state.status).toBe(303)
+      expect(accepted.state.headers?.location).toBe('/')
+      expect(accepted.state.headers?.['set-cookie']).toContain('HttpOnly')
+      expect(host.readRecord()).toMatchObject({ kind: 'grant', payload: grant })
     } finally {
       await host.ctx.fiber.dispose()
     }
   })
+
   it('queries hourly temperatures only for the configured R-01 device', async () => {
     const deviceId = '12b0ab98-8eff-4792-9f18-dabd25f9588a'
     const host = mounted({ r01DeviceId: deviceId, r01TemperatureKey: 'temperature' })
@@ -292,7 +263,11 @@ describe('ThingsBoard sign-in', () => {
     await complete.handler(getRequest(completionUrl), completed.value)
     expect(completed.state.status).toBe(303)
     expect(completed.state.headers?.location).toBe('/')
+    const cookie = completed.state.headers?.['set-cookie']?.split(';')[0]
+    if (cookie === undefined) throw new Error('login did not issue a cookie')
     expect(completed.state.headers?.['set-cookie']).toContain('HttpOnly')
+    expect(host.authenticate({ headers: { host: 'dsh.local', cookie } })?.principal.kind).toBe('owner')
+    expect(host.authenticate({ headers: { host: 'another.local', cookie } })).toBeUndefined()
     expect(host.readRecord()).toMatchObject({
       kind: 'grant',
       payload: { instanceId: 'user-1', accessToken: 'access', refreshToken: 'refresh' },
@@ -301,7 +276,10 @@ describe('ThingsBoard sign-in', () => {
     const logout = exactRoute(host.routes, '/auth/thingsboard/logout')
     if (!('handler' in logout)) throw new Error('logout route used a resource')
     const signedOut = response()
-    await logout.handler(logoutRequest(), signedOut.value)
+    const request = logoutRequest()
+    request.headers.cookie = cookie
+    await logout.handler(request, signedOut.value)
+    expect(host.authenticate({ headers: { host: 'dsh.local', cookie } })).toBeUndefined()
     expect(signedOut.state.status).toBe(303)
     expect(signedOut.state.headers?.location).toBe('/login')
     expect(signedOut.state.headers?.['set-cookie']).toContain('Max-Age=0')

@@ -1,5 +1,5 @@
 /** Browser reader for the fixed R-01 telemetry route. */
-import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 interface Point {
   readonly ts: number

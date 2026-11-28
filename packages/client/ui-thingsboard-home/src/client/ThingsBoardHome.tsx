@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
 import {
   IconGaugeOutlineRegular, IconRefreshOutlineRegular, IconUsersOutlineRegular,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { OverviewSnapshot, UsageValue } from './OverviewSource.ts'
 import type { Metric, Point, UsageSnapshot } from './UsageSource.ts'
 import css from './ThingsBoardHome.module.css'

@@ -10,10 +10,6 @@
     { "path": "../../../vendor/schemastery" },
     { "path": "../../client/connection/tsconfig.host.json" },
     { "path": "../../credentials/credentials" },
-    { "path": "../../host/webserver" },
-    { "path": "../../typert/protocol" },
-    { "path": "../../api/remote-access/tsconfig.host.json" },
-    { "path": "../../preset/agent-preset-registry" },
-    { "path": "../../workspace/workspace" }
+    { "path": "../../host/webserver" }
   ]
 }

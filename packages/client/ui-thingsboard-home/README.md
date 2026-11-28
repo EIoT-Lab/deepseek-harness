@@ -13,7 +13,7 @@ This package provides the ThingsBoard tenant overview as a native main panel and
 
 ## Use this package
 
-The shipped Web bundle registers the package automatically. Summary and activity data refresh every 60 seconds while visible and retain the last successful data when a later read fails. Management links open the corresponding legacy ThingsBoard-backed Web pages under `/legacy/`.
+The Web bundle registers this package when `DSH_WEB_AUTH=thingsboard`. Summary and activity data refresh every 60 seconds while visible and retain the last successful data when a later read fails. Management links open the corresponding legacy ThingsBoard-backed Web pages under `/legacy/`.
 
 Start the Web profile with `EIOT_WEB_SHELL=1` to preview the EIoT OS header and collapsible primary navigation. The AI workspace keeps the native Session sidebar, conversation, and trajectories. Open native Settings from the bottom of EIoT navigation on desktop or from the last navigation cell on narrow screens. The Capability center opens the ThingsBoard overview, and the Operations center opens native automation tasks.
 

@@ -1,6 +1,6 @@
 /** Plant tree, 3D viewport and concept equipment inspector. */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { createFactoryScene } from './FactoryScene.ts'
 import css from './FactoryViewport.module.css'
 
@@ -23,7 +23,7 @@ const failureCopy = {
  */
 export function FactoryViewport({ children, t }: Props) {
   const host = useRef<HTMLDivElement>(null)
-  const scene = useRef<Scene>()
+  const scene = useRef<Scene | undefined>(undefined)
   const [view, setView] = useState<View>({ status: 'loading' })
   const [selection, setSelection] = useState<Equipment>()
   const [filter, setFilter] = useState('')

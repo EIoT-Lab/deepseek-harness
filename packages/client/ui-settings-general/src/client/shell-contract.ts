@@ -4,7 +4,7 @@
 import type { ConnectionState } from '@deepseek-ai/dsh-client-connection/client'
 import type {
   FactoryComponentPropsOf, HostObservable,
-} from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: pulls ui-sidebar's SlotMap merge (the 'sidebar.settings' entry)
 // into every program that sees this contract.
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
@@ -57,9 +57,9 @@ export type SettingsRootInjected = {
  * (hooks compartment bound to useSections). The declared store shares modal
  * visibility and section selection with application commands.
  */
-export type SettingsRootComponentProps = Omit<FactoryComponentPropsOf<'settings.root'>, 'useFactorySlot' | 'renderFactorySlot'>
+export type SettingsRootComponentProps = Omit<FactoryComponentPropsOf<'settings.root'>, 'useFactorySlot'>
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotFactoryMap {
     /** Shared settings shell presented in the active navigation. */
     'settings.root': {
@@ -74,7 +74,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
         'settings.header': { kind: 'single'; scope: 'root' }
         'settings.action': { kind: 'list'; scope: 'root' }
         'settings.close': { kind: 'single'; scope: 'root' }
-        'settings.section': { kind: 'list'; scope: 'root' }
+        'settings.notice': { kind: 'single'; scope: 'root' }
         'settings.section.icon': { kind: 'list'; scope: 'root'; inline: true }
         'settings.onboarding': { kind: 'list'; scope: 'root' }
       }

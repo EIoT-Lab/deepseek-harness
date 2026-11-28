@@ -3,7 +3,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import { DigitalPlant } from './DigitalPlant.tsx'
 import { AgentCenter } from './AgentCenter.tsx'
@@ -19,7 +19,7 @@ import { en, NS, zh, type ThingsBoardHomeKey } from './locales.ts'
 
 const PANEL_ID = 'data-overview' as MainPanelId
 const PLANT_ID = 'eiot-digital-plant' as MainPanelId
-declare module '@deepseek-ai/dsh-client-ui-slots' { interface LocaleNamespaceMap { 'thingsboard.home': ThingsBoardHomeKey } }
+declare module '@deepseek-ai/dsh-client-ui-slots/client' { interface LocaleNamespaceMap { 'thingsboard.home': ThingsBoardHomeKey } }
 export const inject = ['slots', 'locale', 'layout', 'uiWorkspace']
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'thingsboard-home: dictionaries')

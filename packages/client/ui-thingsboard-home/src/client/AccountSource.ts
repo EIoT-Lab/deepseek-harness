@@ -1,4 +1,4 @@
-import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 export interface ThingsBoardUser {
   readonly id: string

@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { IconUserOutlineMedium, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconUserOutlineMedium, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   InjectFace, PropsLocale, PropsRuntime, SnapshotSelectorHook,
-} from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AccountSnapshot } from './AccountSource.ts'
 import css from './ThingsBoardAccount.module.css'
 

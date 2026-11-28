@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.3-alpha.3/thingsboard-personal-host/guide.md
+/:
+  en: 205f49fdbaf2ef81
+  zh: 503e8b083c57d240
+/bind-each-thingsboard-host-to-one-account:
+  en: f5b277d1d01f5589
+  zh: e2472460e4d5abb0
+/bind-each-thingsboard-host-to-one-account/change:
+  en: 8f62225c189c5d1e
+  zh: 2f090e75d0307692
+/bind-each-thingsboard-host-to-one-account/migration:
+  en: 45bf657108d08d99
+  zh: 82596a2c955cb904

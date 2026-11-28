@@ -1,3 +1,4 @@
+import { DeploymentBrandMark, DeploymentBrandName } from './DeploymentBrand.tsx'
 /** Official DeepSeek Harness occupants: the profile-gated sidebar brand slots and the home whale frame layer. */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -6,11 +7,11 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { PixelWhale } from './home-whale/PixelWhale.tsx'
 import { OfficialBrandMark, OfficialBrandName } from './Brand.tsx'
 
-/** Required service: the UI slot registry. */
-export const inject = ['slots']
+/** Required services: the UI slot registry, and `theme`, whose owner publishes the `useTheme` prop the whale reads. */
+export const inject = ['slots', 'theme']
 
 /**
- * Fill deployment brand artwork and frame the blank home with the whale decoration.
+ * Fill official sidebar artwork and frame the blank home with the whale decoration.
  * @param ctx - Client root context.
  */
 export function apply(ctx: ClientContext): void {
@@ -18,11 +19,19 @@ export function apply(ctx: ClientContext): void {
     name: 'conversation.hero.frame',
     id: 'pixel-whale',
   }, PixelWhale))
-  ctx.slots.inject('conversation.hero.brand.mark', () =>
+  if ((globalThis as { __DSH_THINGSBOARD__?: boolean }).__DSH_THINGSBOARD__ === true) {
+    ctx.slots.inject('conversation.hero.brand.mark', () =>
+      ctx.slots.register({ name: 'conversation.hero.brand.mark' }, DeploymentBrandMark))
     ctx.slots.inject('sidebar.brand.mark', () =>
-      ctx.slots.inject('sidebar.brand.name', function* () {
-        yield ctx.slots.register({ name: 'conversation.hero.brand.mark' }, OfficialBrandMark)
-        yield ctx.slots.register({ name: 'sidebar.brand.mark' }, OfficialBrandMark)
-        yield ctx.slots.register({ name: 'sidebar.brand.name' }, OfficialBrandName)
-      })))
+      ctx.slots.register({ name: 'sidebar.brand.mark' }, DeploymentBrandMark))
+    ctx.slots.inject('sidebar.brand.name', () =>
+      ctx.slots.register({ name: 'sidebar.brand.name' }, DeploymentBrandName))
+    return
+  }
+  if (process.env.DSH_CLIENT_BUILD_PROFILE !== 'official') return
+  ctx.slots.inject('sidebar.brand.mark', () =>
+    ctx.slots.inject('sidebar.brand.name', function* () {
+      yield ctx.slots.register({ name: 'sidebar.brand.mark' }, OfficialBrandMark)
+      yield ctx.slots.register({ name: 'sidebar.brand.name' }, OfficialBrandName)
+    }))
 }
