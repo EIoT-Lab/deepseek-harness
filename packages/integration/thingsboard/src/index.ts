@@ -12,6 +12,7 @@ import type { CredentialRecord } from '@deepseek-ai/dsh-credentials'
 import type { ConnectionTrustRequest, PeerScope } from '@deepseek-ai/dsh-client-connection'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { z as wire } from 'zod'
+import { registerEiotRoutes } from './eiot-api.ts'
 import { LOGIN_PAGE_CSS, LOGIN_PAGE_HTML, LOGIN_PAGE_JAVASCRIPT } from './login-page.ts'
 
 const SESSION_KEY = credentialKey('thingsboard', 'default')
@@ -109,6 +110,8 @@ export interface Config {
   readonly eiotShell?: boolean
   /** Directory containing the chem_vis manifest and factory GLB. */
   readonly chemVisModelsDir?: string
+  /** Optional PostgreSQL connection URL for the standalone `eiot` database. */
+  readonly eiotDatabaseUrl?: string
 }
 
 /** Loader validation for ThingsBoard deployment settings. */
@@ -123,6 +126,7 @@ export const Config: z<Config> = z.object({
   r01TemperatureKey: z.string(),
   eiotShell: z.boolean().default(false),
   chemVisModelsDir: z.string(),
+  eiotDatabaseUrl: z.string(),
 })
 
 const plantManifest = wire.object({
@@ -593,6 +597,7 @@ export function apply(ctx: Context, config: Config): void {
     await next()
   })
   registerPlantModel(ctx, config.chemVisModelsDir)
+  registerEiotRoutes(ctx, client, config.eiotDatabaseUrl)
   ctx.on('webserver/index-inject', (table) => {
     table.push({ kind: 'global', name: '__DSH_THINGSBOARD__', value: true })
     if (config.eiotShell) table.push({ kind: 'global', name: '__DSH_EIOT_SHELL__', value: true })

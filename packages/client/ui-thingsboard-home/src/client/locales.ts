@@ -1,8 +1,10 @@
 import { agentEn, agentZh } from './agent-locales.ts'
+import { eiotV4En, eiotV4Zh } from './eiot-v4-locales.ts'
 
 export const NS = 'thingsboard.home'
 export const zh = {
   ...agentZh,
+  ...eiotV4Zh,
   eiotBrand: 'EIoT OS', pilotPlant: '试点工厂', primaryNavigation: '主导航',
   expandMenu: '展开主导航', collapseMenu: '折叠主导航',
   agents: '智能体中心', workspace: 'AI 工作台', capabilities: '能力中心', operations: '运行中心',
@@ -37,6 +39,7 @@ export const zh = {
 } as const
 export const en: Record<keyof typeof zh, string> = {
   ...agentEn,
+  ...eiotV4En,
   eiotBrand: 'EIoT OS', pilotPlant: 'Pilot plant', primaryNavigation: 'Main navigation',
   expandMenu: 'Expand main navigation', collapseMenu: 'Collapse main navigation',
   agents: 'Agent center', workspace: 'AI workspace', capabilities: 'Capability center', operations: 'Operations center',

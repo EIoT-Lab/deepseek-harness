@@ -317,6 +317,7 @@
         r01TemperatureKey: !!js process.env.EIOT_R01_TEMPERATURE_KEY
         eiotShell: !!js process.env.EIOT_WEB_SHELL === '1'
         chemVisModelsDir: !!js "process.env.EIOT_CHEM_VIS_MODELS_DIR || (process.env.EIOT_WEB_SHELL === '1' ? 'tmp/chem_vis/web/public/models' : undefined)"
+        eiotDatabaseUrl: !!js process.env.EIOT_DATABASE_URL
 
     # Raw Blob and ReadableStream uploads run independently of Connection's
     # RPC and generation service.
