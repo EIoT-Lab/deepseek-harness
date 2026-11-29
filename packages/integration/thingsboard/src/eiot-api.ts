@@ -1,8 +1,66 @@
 /** Live EIoT PostgreSQL + ThingsBoard REST API bridge routes for the V4 Web shell. */
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { z as wire } from 'zod'
 import { EiotPgClient, type PgRow } from './eiot-pg.ts'
+
+/** One child sensor reading belonging to a ThingsBoard equipment asset. */
+export interface EquipmentSensorReading {
+  readonly id: string
+  readonly name: string
+  readonly label: string
+  readonly type: string
+  readonly unit: string
+  readonly telemetryKey: string
+  readonly value: string
+  readonly rawValue: number | null
+  readonly ts: number | null
+  readonly quality: 'good' | 'bad' | 'empty'
+}
+
+/** Aggregated historical telemetry for one sensor belonging to a bound equipment asset. */
+export interface SensorTimeseriesResult {
+  readonly deviceId: string
+  readonly sensorCode: string
+  readonly sensorLabel: string
+  readonly unit: string
+  readonly key: string
+  readonly hours: number
+  readonly startTs: number
+  readonly endTs: number
+  readonly points: readonly { readonly ts: number; readonly value: number }[]
+}
+
+/** Host service provided on `ctx.thingsboard` for strictly-scoped ThingsBoard queries and run logging. */
+export interface ThingsBoardRuntimeService {
+  /** List child sensor devices and latest readings belonging to one equipment asset. */
+  listEquipmentSensors(assetId: string): Promise<readonly EquipmentSensorReading[]>
+  /**
+   * Query historical timeseries strictly for one sensor that belongs to `assetId`.
+   * Rejects any sensor outside `assetId`'s `Contains -> DEVICE` relation set with `EIOT_SCOPE_DENIED`.
+   */
+  queryEquipmentSensorTimeseries(
+    assetId: string,
+    sensor: string,
+    key: string | undefined,
+    hours: number,
+  ): Promise<SensorTimeseriesResult>
+  /** Record an `eiot.agent_runs` row linked to a live DSH `sessionId` when the `eiot` DB is configured. */
+  recordRunForSession(input: {
+    readonly agentId: string
+    readonly targetId: string
+    readonly sessionId: string
+    readonly triggerKind: 'manual' | 'alarm' | 'scheduled' | 'continue_chat'
+    readonly summary?: string
+  }): Promise<boolean>
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    thingsboard: ThingsBoardRuntimeService
+  }
+}
 
 /** Minimal authenticated ThingsBoard client contract needed by EIoT API routes. */
 export interface ThingsBoardApiBridge {
@@ -145,7 +203,7 @@ async function readJsonBody(request: Request): Promise<unknown> {
   const text = await request.text()
   if (Buffer.byteLength(text, 'utf8') > MAX_JSON_BODY_BYTES) return undefined
   try {
-    return JSON.parse(text) as unknown
+    return JSON.parse(text)
   } catch {
     return undefined
   }
@@ -355,16 +413,124 @@ function projectRunRow(row: PgRow) {
  * @param ctx - Host Cordis context with connection fetch registry and logger.
  * @param bridge - Authenticated ThingsBoard HTTP bridge for the current Host user.
  * @param eiotDatabaseUrl - Optional PostgreSQL URL for the standalone `eiot` database.
+ * @returns Runtime service for strictly-scoped equipment queries and run recording.
  */
 export function registerEiotRoutes(
   ctx: Context,
   bridge: ThingsBoardApiBridge,
   eiotDatabaseUrl: string | undefined,
-): void {
+): ThingsBoardRuntimeService {
   const pg = eiotDatabaseUrl !== undefined && eiotDatabaseUrl.trim() !== ''
     ? new EiotPgClient(eiotDatabaseUrl.trim(), 5000)
     : undefined
   const hierarchyCache = new Map<string, HierarchyPayload>()
+
+  const listEquipmentSensors = async (assetId: string): Promise<readonly EquipmentSensorReading[]> => {
+    const rels = await fetchContainsRelations(bridge, assetId)
+    const deviceRels = rels.filter(r => r.toType === 'DEVICE').slice(0, 60)
+    if (deviceRels.length === 0) return []
+
+    const deviceMeta = new Map<string, { readonly name: string; readonly label: string; readonly type: string }>()
+    const idsParam = deviceRels.map(r => r.toId).join(',')
+    const metaResp = await bridge.request(`/devices?deviceIds=${encodeURIComponent(idsParam)}`)
+    if (metaResp.ok) {
+      const parsed = deviceListSchema.safeParse(await metaResp.json())
+      if (parsed.success) {
+        for (const dev of parsed.data) {
+          deviceMeta.set(dev.id.id, {
+            name: dev.name,
+            label: (dev.label ?? '').trim() || dev.name,
+            type: dev.type,
+          })
+        }
+      }
+    }
+
+    const devices = await mapPool(deviceRels, 8, async (rel): Promise<EquipmentSensorReading> => {
+      const meta = deviceMeta.get(rel.toId) ?? { name: rel.toName || rel.toId, label: rel.toName || rel.toId, type: 'sensor' }
+      let primary = { key: '', rawValue: null as number | null, text: '—', ts: null as number | null, bad: false }
+      const resp = await bridge.request(`/plugins/telemetry/DEVICE/${encodeURIComponent(rel.toId)}/values/timeseries`)
+      if (resp.ok) {
+        const parsed = telemetryRecordSchema.safeParse(await resp.json())
+        if (parsed.success) primary = extractPrimaryTelemetry(parsed.data)
+      }
+      return {
+        id: rel.toId,
+        name: meta.name,
+        label: meta.label,
+        type: meta.type,
+        unit: inferUnit(meta.label, meta.type),
+        telemetryKey: primary.key,
+        value: primary.text,
+        rawValue: primary.rawValue,
+        ts: primary.ts,
+        quality: primary.bad ? 'bad' : (primary.ts === null ? 'empty' : 'good'),
+      }
+    })
+    devices.sort((a, b) => {
+      const aHas = a.ts === null ? 1 : 0
+      const bHas = b.ts === null ? 1 : 0
+      return aHas - bHas || a.name.localeCompare(b.name)
+    })
+    return devices
+  }
+
+  const queryEquipmentSensorTimeseries = async (
+    assetId: string,
+    sensor: string,
+    keyOverride: string | undefined,
+    rawHours: number,
+  ): Promise<SensorTimeseriesResult> => {
+    const sensors = await listEquipmentSensors(assetId)
+    const needle = sensor.trim().toLocaleLowerCase()
+    const matched = sensors.find(s => s.id.toLocaleLowerCase() === needle || s.name.toLocaleLowerCase() === needle)
+    if (matched === undefined) {
+      throw new HarnessError(
+        `Sensor "${sensor}" does not belong to bound equipment asset ${assetId}. Only sensors directly attached to this equipment may be queried.`,
+        'EIOT_SCOPE_DENIED',
+      )
+    }
+    const key = keyOverride !== undefined && keyOverride.trim() !== '' ? keyOverride.trim() : matched.telemetryKey
+    if (key === '' || !/^[\w./-]{1,128}$/.test(key)) {
+      throw new HarnessError(`Sensor "${matched.name}" has no queryable telemetry key.`, 'EIOT_NO_TELEMETRY_KEY')
+    }
+    const hours = Number.isFinite(rawHours) ? Math.min(168, Math.max(1, Math.round(rawHours))) : 24
+    const endTs = Date.now()
+    const startTs = endTs - hours * 3_600_000
+    const interval = Math.max(60_000, Math.floor((hours * 3_600_000) / 24))
+    const params = new URLSearchParams({
+      keys: key,
+      startTs: String(startTs),
+      endTs: String(endTs),
+      agg: 'AVG',
+      interval: String(interval),
+      limit: '48',
+      orderBy: 'ASC',
+    })
+    const upstream = await bridge.request(`/plugins/telemetry/DEVICE/${encodeURIComponent(matched.id)}/values/timeseries?${params}`)
+    if (!upstream.ok) {
+      throw new HarnessError(`ThingsBoard telemetry query failed with status ${String(upstream.status)}`, 'TB_TELEMETRY_UNAVAILABLE')
+    }
+    const parsed = telemetryRecordSchema.safeParse(await upstream.json())
+    const rows = parsed.success ? (parsed.data[key] ?? []) : []
+    const points = rows.flatMap(({ ts, value }) => {
+      const numeric = value === null ? NaN : Number(value)
+      return Number.isFinite(numeric) && Math.abs(numeric) < 1_000_000 && ts >= startTs && ts <= endTs
+        ? [{ ts, value: numeric }]
+        : []
+    }).sort((a, b) => a.ts - b.ts)
+    return {
+      deviceId: matched.id,
+      sensorCode: matched.name,
+      sensorLabel: matched.label,
+      unit: matched.unit,
+      key,
+      hours,
+      startTs,
+      endTs,
+      points,
+    }
+  }
 
   const resolveTenant = async () => {
     const grant = await bridge.session()
@@ -733,52 +899,7 @@ export function registerEiotRoutes(
         return json({ code: 'invalid-asset-id' }, 400)
       }
       try {
-        const rels = await fetchContainsRelations(bridge, assetId)
-        const deviceRels = rels.filter(r => r.toType === 'DEVICE').slice(0, 60)
-        if (deviceRels.length === 0) return json({ assetId, devices: [], fetchedAt: Date.now() })
-
-        const deviceMeta = new Map<string, { readonly name: string; readonly label: string; readonly type: string }>()
-        const idsParam = deviceRels.map(r => r.toId).join(',')
-        const metaResp = await bridge.request(`/devices?deviceIds=${encodeURIComponent(idsParam)}`)
-        if (metaResp.ok) {
-          const parsed = deviceListSchema.safeParse(await metaResp.json())
-          if (parsed.success) {
-            for (const dev of parsed.data) {
-              deviceMeta.set(dev.id.id, {
-                name: dev.name,
-                label: (dev.label ?? '').trim() || dev.name,
-                type: dev.type,
-              })
-            }
-          }
-        }
-
-        const devices = await mapPool(deviceRels, 8, async (rel) => {
-          const meta = deviceMeta.get(rel.toId) ?? { name: rel.toName || rel.toId, label: rel.toName || rel.toId, type: 'sensor' }
-          let primary = { key: '', rawValue: null as number | null, text: '—', ts: null as number | null, bad: false }
-          const resp = await bridge.request(`/plugins/telemetry/DEVICE/${encodeURIComponent(rel.toId)}/values/timeseries`)
-          if (resp.ok) {
-            const parsed = telemetryRecordSchema.safeParse(await resp.json())
-            if (parsed.success) primary = extractPrimaryTelemetry(parsed.data)
-          }
-          return {
-            id: rel.toId,
-            name: meta.name,
-            label: meta.label,
-            type: meta.type,
-            unit: inferUnit(meta.label, meta.type),
-            telemetryKey: primary.key,
-            value: primary.text,
-            rawValue: primary.rawValue,
-            ts: primary.ts,
-            quality: primary.bad ? 'bad' : (primary.ts === null ? 'empty' : 'good'),
-          }
-        })
-        devices.sort((a, b) => {
-          const aHas = a.ts === null ? 1 : 0
-          const bHas = b.ts === null ? 1 : 0
-          return aHas - bHas || a.name.localeCompare(b.name)
-        })
+        const devices = await listEquipmentSensors(assetId)
         return json({ assetId, devices, fetchedAt: Date.now() })
       } catch (error) {
         ctx.logger('thingsboard').warn(error)
@@ -871,4 +992,58 @@ export function registerEiotRoutes(
       }
     },
   }), 'thingsboard: eiot alarms endpoint')
+
+  const recordRunForSession: ThingsBoardRuntimeService['recordRunForSession'] = async (input) => {
+    if (pg === undefined) return false
+    const auth = await resolveTenant()
+    if ('error' in auth) return false
+    try {
+      const existingHost = await pg.query(
+        'SELECT id FROM eiot.user_hosts WHERE tenant_id = $1::uuid AND tb_user_id = $2::uuid LIMIT 1',
+        [auth.tenantId, auth.userId],
+      )
+      let hostId = existingHost[0]?.id ?? undefined
+      if (hostId === undefined) {
+        hostId = randomUUID()
+        await pg.query(
+          `INSERT INTO eiot.user_hosts (id, tenant_id, tb_user_id)
+           VALUES ($1::uuid, $2::uuid, $3::uuid)
+           ON CONFLICT (tb_user_id) DO NOTHING`,
+          [hostId, auth.tenantId, auth.userId],
+        )
+        const reread = await pg.query(
+          'SELECT id FROM eiot.user_hosts WHERE tenant_id = $1::uuid AND tb_user_id = $2::uuid LIMIT 1',
+          [auth.tenantId, auth.userId],
+        )
+        hostId = reread[0]?.id ?? hostId
+      }
+      const agentInfo = await pg.query(
+        'SELECT preset_version_id FROM eiot.agents WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1',
+        [auth.tenantId, input.agentId],
+      )
+      const presetVersionId = agentInfo[0]?.preset_version_id ?? undefined
+      if (presetVersionId === undefined) return false
+      await pg.query(
+        `INSERT INTO eiot.agent_runs
+           (id, tenant_id, host_id, agent_id, preset_version_id, target_type, target_id,
+            trigger_kind, request_key, status, summary, dsh_session_id, created_at, started_at)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'ASSET', $6::uuid,
+                 $7, $8::uuid, 'running', $9, $10, now(), now())`,
+        [
+          randomUUID(), auth.tenantId, hostId, input.agentId, presetVersionId, input.targetId,
+          input.triggerKind, randomUUID(), input.summary ?? null, input.sessionId,
+        ],
+      )
+      return true
+    } catch (error) {
+      ctx.logger('thingsboard').warn(error)
+      return false
+    }
+  }
+
+  return {
+    listEquipmentSensors,
+    queryEquipmentSensorTimeseries,
+    recordRunForSession,
+  }
 }

@@ -1,11 +1,12 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
-import { AgentCenter } from './AgentCenter.tsx'
+import { AgentCenter, type StartConversationTarget } from './AgentCenter.tsx'
 import { CapabilityCenter } from './CapabilityCenter.tsx'
 import { DigitalPlant } from './DigitalPlant.tsx'
 import { createEiotDataSource } from './EiotDataSource.ts'
@@ -27,7 +28,7 @@ const CAPABILITIES_ID = 'eiot-capabilities' as MainPanelId
 const OPERATIONS_ID = 'eiot-operations' as MainPanelId
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' { interface LocaleNamespaceMap { 'thingsboard.home': ThingsBoardHomeKey } }
-export const inject = ['slots', 'locale', 'layout', 'uiWorkspace']
+export const inject = ['slots', 'locale', 'layout', 'uiWorkspace', 'workspaces']
 
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'thingsboard-home: dictionaries')
@@ -46,6 +47,46 @@ export function apply(ctx: Context): void {
   const startDraft = (prompt: string) => {
     ctx.layout.selectPanel(null)
     ctx.uiWorkspace.startSession(undefined, { prompt, whenDraftExists: 'append' })
+  }
+
+  const startAgentConversation = (name: string, description: string, target?: StartConversationTarget) => {
+    const prompt = t('agentDraft', { name, description })
+    ctx.layout.selectPanel(null)
+    if (target === undefined || target.scopeKind !== 'equipment') {
+      ctx.uiWorkspace.startSession(undefined, { prompt, whenDraftExists: 'append' })
+      return
+    }
+    const workspaceId = ctx.workspaces.list.getSnapshot().items[0]?.workspaceId
+    if (workspaceId === undefined) {
+      ctx.uiWorkspace.startSession(undefined, { agentPreset: 'eiot-equipment', prompt, whenDraftExists: 'append' })
+      return
+    }
+    void (async () => {
+      try {
+        const sessionId = await ctx.uiWorkspace.connectWorkspace(workspaceId, { agentPreset: 'eiot-equipment' })
+        await fetch('/api/thingsboard/eiot/sessions/bind', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            sessionId,
+            scopeKind: target.scopeKind,
+            tbEntityType: 'ASSET',
+            tbEntityId: target.tbEntityId,
+            code: target.code,
+            label: target.label,
+            ...(target.processName === undefined ? {} : { processName: target.processName }),
+            ...(target.agentId === undefined ? {} : { agentId: target.agentId }),
+            ...(target.presetVersionId === undefined ? {} : { presetVersionId: target.presetVersionId }),
+            ...(target.createRun === true ? { createRun: true, triggerKind: 'manual', summary: description } : {}),
+          }),
+        })
+        ctx.uiWorkspace.startSession(workspaceId, { agentPreset: 'eiot-equipment', prompt, whenDraftExists: 'replace' })
+        if (target.createRun === true) void eiot.refresh(false)
+      } catch (error) {
+        console.warn('eiot-equipment session bind failed:', error)
+        ctx.uiWorkspace.startSession(workspaceId, { agentPreset: 'eiot-equipment', prompt, whenDraftExists: 'append' })
+      }
+    })()
   }
 
   if ((globalThis as { __DSH_EIOT_SHELL__?: boolean }).__DSH_EIOT_SHELL__ === true) {
@@ -70,7 +111,7 @@ export function apply(ctx: Context): void {
         createRun: eiot.createRun,
         loadEquipmentTelemetry: eiot.loadEquipmentTelemetry,
         loadDeviceTimeseries: eiot.loadDeviceTimeseries,
-        startConversation: (name: string, description: string) => { startDraft(t('agentDraft', { name, description })) },
+        startConversation: startAgentConversation,
       }),
     }, AgentCenter)), 'thingsboard-home: agent center')
 

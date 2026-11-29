@@ -319,6 +319,10 @@
         chemVisModelsDir: !!js "process.env.EIOT_CHEM_VIS_MODELS_DIR || (process.env.EIOT_WEB_SHELL === '1' ? 'tmp/chem_vis/web/public/models' : undefined)"
         eiotDatabaseUrl: !!js process.env.EIOT_DATABASE_URL
 
+    - id: thingsboard-eiot-target
+      disabled: !!js process.env.DSH_WEB_AUTH !== 'thingsboard'
+      name: '@deepseek-ai/dsh-thingsboard/eiot-target'
+
     # Raw Blob and ReadableStream uploads run independently of Connection's
     # RPC and generation service.
     - id: file-upload

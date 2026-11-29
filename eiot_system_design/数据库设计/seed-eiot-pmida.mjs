@@ -158,7 +158,7 @@ const presets = [
     key: 'equipment-diagnosis-preset',
     displayName: '设备健康与异常诊断 Preset',
     versionLabel: 'v1.2.1',
-    runtimePresetId: 'standard',
+    runtimePresetId: 'eiot-equipment',
     definition: {
       model: 'Qwen3-8B (和邦知化 AI)',
       persona: '化工动静设备健康诊断专家',
@@ -215,6 +215,7 @@ for (const p of presets) {
        ${sqlStr(p.runtimePresetId)}, ${sqlStr(defJson)}::jsonb, decode(${sqlStr(shaHex)}, 'hex'), ${sqlStr(primaryUser.id)})
     ON CONFLICT (tenant_id, preset_key, version_label) DO UPDATE
       SET display_name = EXCLUDED.display_name,
+          runtime_preset_id = EXCLUDED.runtime_preset_id,
           definition = EXCLUDED.definition,
           definition_sha256 = EXCLUDED.definition_sha256;
   `)

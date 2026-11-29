@@ -110,6 +110,18 @@ function buildPolyline(values: readonly number[]): string {
   }).join(' ')
 }
 
+/** Optional ThingsBoard entity metadata passed when launching a scoped Session from Agent Center. */
+export interface StartConversationTarget {
+  readonly scopeKind: 'line' | 'process' | 'equipment'
+  readonly tbEntityId: string
+  readonly code: string
+  readonly label: string
+  readonly processName?: string
+  readonly agentId?: string
+  readonly presetVersionId?: string
+  readonly createRun?: boolean
+}
+
 type TempSnapshot = ReturnType<ReturnType<typeof createTemperatureSource>['observable']['getSnapshot']>
 type Props = PropsRuntime<'main'> & PropsLocale<'thingsboard.home'> & InjectFace<{
   readonly openPlant: () => void
@@ -120,7 +132,7 @@ type Props = PropsRuntime<'main'> & PropsLocale<'thingsboard.home'> & InjectFace
   readonly createRun: EiotDataSource['createRun']
   readonly loadEquipmentTelemetry: EiotDataSource['loadEquipmentTelemetry']
   readonly loadDeviceTimeseries: EiotDataSource['loadDeviceTimeseries']
-  readonly startConversation: (name: string, description: string) => void
+  readonly startConversation: (name: string, description: string, target?: StartConversationTarget) => void
   readonly useTemperature: SnapshotSelectorHook<TempSnapshot>
   readonly useEiot: SnapshotSelectorHook<EiotDataSnapshot>
 }>
@@ -411,12 +423,27 @@ export function AgentCenter({
     }
   }, [autoLoadedCurveFor, loadDeviceTimeseries, selectedEquipmentAssetId, selectedEquipmentTel])
 
+  const targetPayload = (entry: DisplayAgent, withRun: boolean): StartConversationTarget | undefined => {
+    if (entry.tbAssetId === undefined) return undefined
+    return {
+      scopeKind: entry.scopeKind,
+      tbEntityId: entry.tbAssetId,
+      code: entry.code ?? entry.name,
+      label: entry.name,
+      processName: entry.processUnit,
+      ...(entry.agentId === undefined ? {} : { agentId: entry.agentId }),
+      ...(entry.liveDb && entry.presetVersionId !== '' ? { presetVersionId: entry.presetVersionId } : {}),
+      ...(withRun ? { createRun: true } : {}),
+    }
+  }
+
   const chat = (entry: DisplayAgent) => {
-    startConversation(entry.name, entry.description)
+    startConversation(entry.name, entry.description, targetPayload(entry, false))
   }
 
   const runNow = (entry: DisplayAgent) => {
-    if (entry.agentId !== undefined && entry.liveDb) {
+    const target = targetPayload(entry, true)
+    if (entry.scopeKind !== 'equipment' && entry.agentId !== undefined && entry.liveDb) {
       void createRun({
         agentId: entry.agentId,
         ...(entry.tbAssetId === undefined ? {} : { targetId: entry.tbAssetId }),
@@ -424,7 +451,7 @@ export function AgentCenter({
         summary: entry.description,
       })
     }
-    startConversation(entry.name, entry.description)
+    startConversation(entry.name, entry.description, target)
   }
 
   const handleDeployAsset = async (entry: DisplayAgent): Promise<void> => {

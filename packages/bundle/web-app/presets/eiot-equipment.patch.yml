@@ -1,0 +1,47 @@
+# Agent preset eiot-equipment: strictly scoped to one ThingsBoard equipment asset
+# bound to the Session via `eiot/target-bound`. Enabled only under ThingsBoard auth.
+- insert:
+    - id: preset-eiot-equipment
+      name: '@deepseek-ai/dsh-agent-preset'
+      disabled: !!js process.env.DSH_WEB_AUTH !== 'thingsboard'
+      config:
+        id: eiot-equipment
+        name: 设备诊断智能体
+        description: 严格限定在当前会话绑定的单台 ThingsBoard 设备及其下属传感器范围内进行巡检与异常诊断。
+        order: 10
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是和邦化工工业智能平台的单设备诊断智能体，当前模型为 {{model}}。
+                你仅负责当前会话绑定的单台设备及其直接挂载的 ThingsBoard 传感器；请先调用工具读取该设备的实时测点数据与历史曲线，再结合工艺机理给出简洁、可执行的诊断结论与排查建议。AI 诊断不能替代 DCS 安全联锁。
+          - id: eiot-target-context
+            name: '@deepseek-ai/dsh-thingsboard/target-context'
+          - id: eiot-tool-equipment
+            name: '@deepseek-ai/dsh-thingsboard/tool-equipment'
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
